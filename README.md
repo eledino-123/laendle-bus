@@ -19,7 +19,7 @@ Ohne Daten läuft die App im **Demo-Modus**: echte Orte, aber erfundene Linien u
 
 1. Auf [data.mobilitaetsverbuende.at](https://data.mobilitaetsverbuende.at) registrieren und den GTFS-Datensatz des Verkehrsverbunds Vorarlberg (VMOBIL) beantragen bzw. herunterladen.
 2. **Variante A (automatisch)**: Gibt es einen direkten Download-Link, im Repository unter *Settings → Secrets and variables → Actions* ein Secret `GTFS_URL` mit diesem Link anlegen. Der Workflow lädt die Daten dann täglich neu.
-   **Variante B (manuell)**: Die ZIP-Datei als `gtfs/vmobil.zip` ins Repository committen. Bei neuen Fahrplänen einfach die Datei ersetzen.
+   **Variante B (manuell)**: Die ZIP-Datei(en) in den Ordner `gtfs/` im Repository legen. Es dürfen mehrere sein, z. B. der laufende und der kommende Jahresfahrplan. Für jeden Tag nimmt die App automatisch den gültigen. Abgelaufene ZIPs schaden nicht, können aber gelöscht werden. Dateien über 25 MB lassen sich im Browser nicht hochladen. Dann die ZIP ohne `shapes.txt` neu packen, denn diese Datei braucht die App nicht.
 3. Beim Build erzeugt `scripts/build-data.mjs` daraus kompakte JSON-Dateien für die nächsten 28 Tage (`data/`). Diese Dateien landen nicht im Git, sondern nur auf GitHub Pages.
 
 Lokal testen: `node scripts/build-data.mjs pfad/zu/gtfs.zip` (Node ≥ 20 und `unzip` nötig).

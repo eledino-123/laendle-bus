@@ -206,7 +206,8 @@ export function buildFromGTFS(files, opts) {
     const sig = [...active.get(k)].sort().join('|');
     let key = bySig.get(sig);
     if (!key) {
-      key = hash(sig || 'empty');
+      // Feed-Version mit hashen: service_ids wie "T0" kommen in mehreren Jahresfahrplänen vor
+      key = sig ? hash((meta.feedVersion || '') + (meta.feedStart || '') + '#' + sig) : 'leer';
       bySig.set(sig, key);
       const set = active.get(k);
       // Format v2: p = Stationsfolgen, o = Zeitprofile [ank0,ab0,ank1,ab1,…],
@@ -225,11 +226,59 @@ export function buildFromGTFS(files, opts) {
     meta.days[k] = key;
   }
 
-  const round = (x) => Math.round(x * 1e5) / 1e5;
   return {
     meta,
-    stations: { s: stations.map((s) => [s.name, round(s.lat), round(s.lon), s.key]), r: routes },
+    stations: { s: stations.map((s) => [s.name, round5(s.lat), round5(s.lon), s.key]), r: routes },
     dayFiles,
     stopMap,
   };
+}
+
+const round5 = (x) => Math.round(x * 1e5) / 1e5;
+
+/**
+ * Mehrere Feeds (z. B. Fahrplanjahr 2026 + 2027) zu einem Datensatz zusammenführen.
+ * Für jeden Tag gilt der Feed, dessen Gültigkeitszeitraum ihn enthält (bei Überlappung der neueste).
+ */
+export function mergeBuilds(outs) {
+  if (outs.length === 1) return outs[0];
+  // neuester Feed zuerst → seine Namen/Linien gewinnen
+  outs = [...outs].sort((a, b) => (b.meta.feedStart || '').localeCompare(a.meta.feedStart || ''));
+  const stations = [], sIdx = new Map(), routes = [], rIdx = new Map(), stopMap = {}, dayFiles = {};
+  const maps = outs.map((o) => {
+    const sm = o.stations.s.map((s) => {
+      let i = sIdx.get(s[3]);
+      if (i === undefined) { i = stations.length; sIdx.set(s[3], i); stations.push(s); }
+      return i;
+    });
+    const rm = o.stations.r.map((r) => {
+      let i = rIdx.get(r[0]);
+      if (i === undefined) { i = routes.length; rIdx.set(r[0], i); routes.push(r); }
+      return i;
+    });
+    for (const [id, i] of Object.entries(o.stopMap)) if (stopMap[id] === undefined) stopMap[id] = sm[i];
+    return { sm, rm };
+  });
+  outs.forEach((o, n) => {
+    const { sm, rm } = maps[n];
+    for (const [k, f] of Object.entries(o.dayFiles)) {
+      if (dayFiles[k]) continue;
+      dayFiles[k] = { v: 2, p: f.p.map((pat) => pat.map((i) => sm[i])), o: f.o, t: f.t.map((t) => [rm[t[0]], t[1], t[2], t[3], t[4], t[5]]) };
+    }
+  });
+  const base = outs[0].meta;
+  const meta = { ...base, days: {}, feeds: outs.map((o) => ({ start: o.meta.feedStart, end: o.meta.feedEnd, version: o.meta.feedVersion })) };
+  meta.feedStart = outs.map((o) => o.meta.feedStart).filter(Boolean).sort()[0];
+  meta.feedEnd = outs.map((o) => o.meta.feedEnd).filter(Boolean).sort().pop();
+  meta.from = outs.map((o) => o.meta.from).sort()[0];
+  meta.to = outs.map((o) => o.meta.to).sort().pop();
+  const allDays = [...new Set(outs.flatMap((o) => Object.keys(o.meta.days)))].sort();
+  for (const d of allDays) {
+    const o = outs.find((x) => (!x.meta.feedStart || d >= x.meta.feedStart) && (!x.meta.feedEnd || d <= x.meta.feedEnd) && x.meta.days[d]);
+    meta.days[d] = o ? o.meta.days[d] : (outs.find((x) => x.meta.days[d]) || outs[0]).meta.days[d];
+  }
+  // nur tatsächlich verwendete Tagesdateien behalten
+  const used = new Set(Object.values(meta.days));
+  for (const k of Object.keys(dayFiles)) if (!used.has(k)) delete dayFiles[k];
+  return { meta, stations: { s: stations, r: routes }, dayFiles, stopMap };
 }
