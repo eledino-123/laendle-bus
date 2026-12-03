@@ -1,0 +1,545 @@
+import { D, initData, searchStations, nearbyStations, departures, getWindow, tripStops, midnight, secOfDay, dataStatus } from './data.js';
+import { findJourneys } from './router.js';
+import { refreshRealtime, delayFor, isCancelled, rtState } from './realtime.js';
+import { settings, favs, setSetting, resetSettings, applySettings, toggleFav, pushRecent, saveFavs, ACCENTS, contrastText } from './settings.js';
+import { parseDateKey } from './gtfs-build.js';
+
+applySettings();
+
+// ============ Hilfen ============
+const $ = (s, r = document) => r.querySelector(s);
+const $$ = (s, r = document) => [...r.querySelectorAll(s)];
+const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const view = $('#view');
+let timers = [];
+const every = (ms, fn) => timers.push(setInterval(fn, ms));
+const clearTimers = () => { timers.forEach(clearInterval); timers = []; };
+
+const hm = (sec) => {
+  sec = ((Math.round(sec / 60) * 60) % 86400 + 86400) % 86400;
+  return String(Math.floor(sec / 3600)).padStart(2, '0') + ':' + String(Math.floor((sec % 3600) / 60)).padStart(2, '0');
+};
+const nowSec = () => secOfDay();
+const durTxt = (s) => { const m = Math.round(s / 60); return m < 60 ? `${m} min` : `${Math.floor(m / 60)} h ${String(m % 60).padStart(2, '0')}`; };
+function relTxt(sec) {
+  const m = Math.round((sec - nowSec()) / 60);
+  if (m <= 0) return '<span class="now">jetzt</span>';
+  if (m < 60 && settings.countdown) return `${m}<small>min</small>`;
+  return hm(sec);
+}
+function delayBadge(d) {
+  if (d === null || d === undefined) return '';
+  const m = Math.round(d / 60);
+  if (m <= 0) return '<span class="delay ok">pünktlich</span>';
+  return `<span class="delay ${m >= 5 ? 'very' : 'late'}">+${m}</span>`;
+}
+function lineVars(route) {
+  if (!route || !route.color) return '';
+  return `--lc:${route.color};--lt:${route.text && route.text !== '#' ? route.text : contrastText(route.color)}`;
+}
+const lineBadge = (route, cls = '') => `<span class="line ${cls}" style="${lineVars(route)}">${esc(route?.short || '?')}</span>`;
+
+const I = {
+  star: '<svg viewBox="0 0 24 24"><path d="m12 3.6 2.6 5.3 5.8.8-4.2 4.1 1 5.8L12 16.9l-5.2 2.7 1-5.8-4.2-4.1 5.8-.8L12 3.6Z"/></svg>',
+  back: '<svg viewBox="0 0 24 24"><path d="M15 5l-7 7 7 7"/></svg>',
+  search: '<svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="6.5"/><path d="m20 20-4.2-4.2"/></svg>',
+  loc: '<svg viewBox="0 0 24 24"><path d="M12 21s-6.5-5.6-6.5-11a6.5 6.5 0 0 1 13 0c0 5.4-6.5 11-6.5 11Z"/><circle cx="12" cy="10" r="2.3"/></svg>',
+  stop: '<svg viewBox="0 0 24 24"><rect x="6" y="3.5" width="12" height="9" rx="2.5"/><path d="M12 12.5V21M9 21h6M9 8h6"/></svg>',
+  swap: '<svg viewBox="0 0 24 24"><path d="M8 4v15M8 4 4.5 7.5M8 4l3.5 3.5M16 20V5m0 15-3.5-3.5M16 20l3.5-3.5"/></svg>',
+  walk: '<svg viewBox="0 0 24 24"><circle cx="13" cy="4.5" r="1.8"/><path d="m9 21 2.5-6.5L14 17v4M8 11l3-4 3 2 3 3M11.5 14.5 12 9"/></svg>',
+  bus: '<svg viewBox="0 0 24 24"><path d="M5 16V7a3 3 0 0 1 3-3h8a3 3 0 0 1 3 3v9a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2Z"/><path d="M5 11h14"/></svg>',
+  chev: '<svg viewBox="0 0 24 24" style="width:18px;height:18px"><path d="m9 6 6 6-6 6"/></svg>',
+  clock: '<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5"/><path d="M12 7.5V12l3 2"/></svg>',
+  warn: '<svg viewBox="0 0 24 24"><path d="M12 4 2.8 19.5h18.4L12 4Z"/><path d="M12 10v4.5M12 17.2v.1"/></svg>',
+  route: '<svg viewBox="0 0 24 24"><circle cx="6" cy="6" r="2.5"/><circle cx="18" cy="18" r="2.5"/><path d="M8.5 6H15a3 3 0 0 1 0 6H9a3 3 0 0 0 0 6h6.5"/></svg>',
+  trash: '<svg viewBox="0 0 24 24"><path d="M5 7h14M10 7V5h4v2M7 7l1 13h8l1-13"/></svg>',
+};
+
+function toast(msg) {
+  const t = $('#toast'); t.textContent = msg; t.classList.add('show');
+  clearTimeout(toast._t); toast._t = setTimeout(() => t.classList.remove('show'), 1800);
+}
+function haptic() { navigator.vibrate?.(8); }
+
+// Segment-Schalter mit gleitender Pille
+function seg(name, options, value) {
+  return `<div class="seg card" data-seg="${name}">${options.map(([v, l]) => `<button data-v="${esc(v)}" class="${String(v) === String(value) ? 'on' : ''}">${esc(l)}</button>`).join('')}<span class="pill"></span></div>`;
+}
+function layoutSegs(root = document) {
+  $$('.seg', root).forEach((s) => {
+    const on = $('button.on', s), pill = $('.pill', s);
+    if (on && pill) { pill.style.left = on.offsetLeft + 'px'; pill.style.width = on.offsetWidth + 'px'; }
+  });
+}
+addEventListener('resize', () => layoutSegs());
+
+// ============ Standort ============
+const geo = { pos: null, pending: null };
+function locate() {
+  if (geo.pending) return geo.pending;
+  geo.pending = new Promise((res, rej) => {
+    if (!navigator.geolocation) return rej(new Error('Kein GPS'));
+    navigator.geolocation.getCurrentPosition(
+      (p) => { geo.pos = { lat: p.coords.latitude, lon: p.coords.longitude, at: Date.now() }; res(geo.pos); },
+      (e) => rej(e), { enableHighAccuracy: true, timeout: 10000, maximumAge: 60000 });
+  }).finally(() => { geo.pending = null; });
+  return geo.pending;
+}
+async function geoGranted() {
+  try { return (await navigator.permissions.query({ name: 'geolocation' })).state === 'granted'; } catch { return false; }
+}
+
+// ============ Sheet (Haltestellen-Auswahl) ============
+function openPicker(title) {
+  return new Promise((resolve) => {
+    const root = $('#sheet-root');
+    root.innerHTML = `<div class="sheet-bg"></div>
+      <div class="sheet card"><div class="grab"></div>
+        <div class="top"><h1 class="sm">${esc(title)}</h1><button class="icon-btn" data-close aria-label="Schließen"><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6 6 18"/></svg></button></div>
+        <label class="search card">${I.search}<input type="search" placeholder="Haltestelle suchen" autocomplete="off" enterkeyhint="search"></label>
+        <div class="body"></div></div>`;
+    const input = $('input', root), body = $('.body', root);
+    const close = (val) => {
+      $('.sheet', root).classList.add('out'); $('.sheet-bg', root).classList.add('out');
+      setTimeout(() => { root.innerHTML = ''; }, 260);
+      resolve(val);
+    };
+    $('.sheet-bg', root).onclick = () => close(null);
+    $('[data-close]', root).onclick = () => close(null);
+    const pick = (i) => { haptic(); pushRecent(D.stations[i].key); close(D.stations[i]); };
+    body.onclick = (e) => { const it = e.target.closest('[data-st]'); if (it) pick(+it.dataset.st); };
+    const renderBody = () => {
+      const q = input.value.trim();
+      if (q) {
+        const res = searchStations(q);
+        body.innerHTML = res.length ? `<div class="card list">${res.map((s) => stationItem(s)).join('')}</div>` : `<div class="empty"><b>Nichts gefunden</b>Versuch es mit dem Ortsnamen, z. B. „Dornbirn“.</div>`;
+        return;
+      }
+      body.innerHTML = quickLists();
+      $('[data-locate]', body)?.addEventListener('click', async () => {
+        try { await locate(); renderBody(); } catch { toast('Standort nicht verfügbar'); }
+      });
+    };
+    input.addEventListener('input', renderBody);
+    renderBody();
+    setTimeout(() => input.focus(), 350);
+  });
+}
+function stationItem(s, extra = '') {
+  return `<div class="item pressable" data-st="${s.i}"><span class="ico">${I.stop}</span><div class="grow"><div class="title">${esc(s.name)}</div>${extra ? `<div class="meta">${extra}</div>` : ''}</div>${I.chev}</div>`;
+}
+function quickLists() {
+  let html = '';
+  const favSt = favs.stations.map((k) => D.byKey.get(k)).filter(Boolean);
+  if (favSt.length) html += `<div class="section-h"><h2>Favoriten</h2></div><div class="card list">${favSt.map((s) => stationItem(s)).join('')}</div>`;
+  if (geo.pos) {
+    const near = nearbyStations(geo.pos.lat, geo.pos.lon, 5);
+    if (near.length) html += `<div class="section-h"><h2>In der Nähe</h2></div><div class="card list">${near.map(({ s, d }) => stationItem(s, fmtDist(d))).join('')}</div>`;
+  } else {
+    html += `<div class="card list"><div class="item pressable" data-locate><span class="ico">${I.loc}</span><div class="grow"><div class="title">Haltestellen in der Nähe</div><div class="meta">Standort verwenden</div></div></div></div>`;
+  }
+  const rec = favs.recent.map((k) => D.byKey.get(k)).filter((s) => s && !favs.stations.includes(s.key));
+  if (rec.length) html += `<div class="section-h"><h2>Zuletzt</h2></div><div class="card list">${rec.map((s) => stationItem(s)).join('')}</div>`;
+  return html;
+}
+const fmtDist = (d) => (d < 1000 ? `${Math.round(d / 10) * 10} m` : `${(d / 1000).toFixed(1).replace('.', ',')} km`);
+
+// ============ Banner ============
+function dataBanner() {
+  const st = dataStatus();
+  if (st.demo) return `<div class="card banner">${I.warn}<div><b>Demo-Modus.</b> Orte sind echt, Linien und Zeiten erfunden. Echte VMOBIL-Daten kommen, sobald der GTFS-Feed im Repository eingerichtet ist (siehe README).</div></div>`;
+  if (st.stale) return `<div class="card banner">${I.warn}<div><b>Fahrplandaten abgelaufen</b> (gültig bis ${fmtKey(st.to)}). Der automatische Daten-Build im Repository läuft offenbar nicht mehr.</div></div>`;
+  return '';
+}
+const fmtKey = (k) => `${k.slice(6, 8)}.${k.slice(4, 6)}.${k.slice(0, 4)}`;
+
+// ============ Ansicht: Start ============
+async function viewHome() {
+  const date = new Date().toLocaleDateString('de-AT', { weekday: 'long', day: 'numeric', month: 'long' });
+  const favSt = favs.stations.map((k) => D.byKey.get(k)).filter(Boolean);
+  view.innerHTML = `
+    <div class="top"><div style="flex:1"><div class="sub">${esc(date)}</div><h1>Abfahrten</h1></div></div>
+    <button class="search card pressable" data-search style="width:100%;text-align:left">${I.search}<span>Haltestelle suchen</span></button>
+    ${dataBanner()}
+    ${favs.routes.length ? `<div class="section-h"><h2>Meine Wege</h2></div><div class="chips">${favs.routes.map((r, i) => `<a class="chip card" href="#/route?from=${encodeURIComponent(r.from)}&to=${encodeURIComponent(r.to)}">${I.route}${esc(short(r.from))} → ${esc(short(r.to))}</a>`).join('')}</div>` : ''}
+    ${favs.lines.length ? `<div class="section-h"><h2>Meine Linien</h2></div><div class="chips">${favs.lines.map((id) => { const r = D.routes.find((x) => x.id === id); return r ? `<a class="chip card" href="#/line/${encodeURIComponent(id)}">${lineBadge(r, 'sm')}${esc(r.long || '')}</a>` : ''; }).join('')}</div>` : ''}
+    <div class="section-h"><h2>Favoriten</h2></div>
+    <div data-favs>${favSt.length ? favSt.map((s) => `<a class="card fav pressable" href="#/station/${s.i}" data-fav="${s.i}"><div class="fav-h"><span class="title">${esc(s.name)}</span>${I.chev}</div><div class="skeleton"></div></a>`).join('') :
+      `<div class="card empty"><b>Noch keine Favoriten</b>Öffne eine Haltestelle und tippe auf den Stern.</div>`}</div>
+    <div class="section-h"><h2>In der Nähe</h2><button data-locate>${geo.pos ? 'Aktualisieren' : ''}</button></div>
+    <div data-near class="card list">${geo.pos ? '<div class="skeleton"></div>' : `<div class="item pressable" data-locate><span class="ico">${I.loc}</span><div class="grow"><div class="title">Standort verwenden</div><div class="meta">Zeigt Haltestellen rund um dich</div></div></div>`}</div>
+  `;
+  $('[data-search]').onclick = async () => { const s = await openPicker('Haltestelle'); if (s) location.hash = `#/station/${s.i}`; };
+  $$('[data-locate]').forEach((b) => (b.onclick = async () => {
+    $('[data-near]').innerHTML = '<div class="skeleton"></div>';
+    try { await locate(); fillNear(); } catch { $('[data-near]').innerHTML = `<div class="empty"><b>Standort nicht verfügbar</b>Erlaube den Zugriff in den iOS-Einstellungen unter Safari › Standort.</div>`; }
+  }));
+
+  const fillFavs = async () => {
+    await refreshRealtime();
+    for (const s of favSt) {
+      const el = $(`[data-fav="${s.i}"]`); if (!el) continue;
+      const { list, missing } = await departures(s.i, { limit: 16, from: nowSec() - 1800 });
+      el.innerHTML = `<div class="fav-h"><span class="title">${esc(s.name)}</span>${I.chev}</div>` +
+        (missing ? '<div class="hint">Keine Fahrplandaten für heute</div>' : list.length ? list
+          .map((d) => { const dl = delayFor(d.trip, s.i); return { d, dl, real: d.dep + (dl || 0) }; })
+          .filter((x) => x.real >= nowSec() - 30).sort((a, b) => a.real - b.real).slice(0, 4)
+          .map(({ d, dl, real }) => `<div class="mini">${lineBadge(d.route, 'sm')}<span class="h">${esc(d.trip.h)}</span>${delayBadge(dl)}<span class="t">${relTxt(real)}</span></div>`).join('') : '<div class="hint">Heute keine Abfahrten mehr</div>');
+    }
+  };
+  const fillNear = async () => {
+    const box = $('[data-near]'); if (!box || !geo.pos) return;
+    const near = nearbyStations(geo.pos.lat, geo.pos.lon, 6);
+    if (!near.length) { box.innerHTML = `<div class="empty"><b>Keine Haltestelle im Umkreis von 3 km</b>${D.demo ? 'Die Demo-Daten decken nur einige Orte ab.' : ''}</div>`; return; }
+    const rows = await Promise.all(near.map(async ({ s, d }) => {
+      const { list } = await departures(s.i, { limit: 3 });
+      const nx = list.map((x) => `${esc(x.route.short)} ${hm(x.dep)}`).join(' · ');
+      return stationItem(s, `${fmtDist(d)}${nx ? ' · ' + nx : ''}`);
+    }));
+    box.innerHTML = rows.join('');
+    box.onclick = (e) => { const it = e.target.closest('[data-st]'); if (it) location.hash = `#/station/${it.dataset.st}`; };
+  };
+  fillFavs(); every(20000, fillFavs);
+  if (geo.pos) fillNear(); else if (await geoGranted()) { try { await locate(); fillNear(); } catch {} }
+}
+const short = (key) => (D.byKey.get(key)?.name || key);
+
+// ============ Ansicht: Haltestelle ============
+async function viewStation(idx) {
+  const s = D.stations[idx]; if (!s) return viewNotFound();
+  pushRecent(s.key);
+  let filter = null; let limit = 30;
+  const isFav = () => favs.stations.includes(s.key);
+  view.innerHTML = `
+    <div class="top"><a class="icon-btn card" href="#/" aria-label="Zurück">${I.back}</a><h1 class="sm">${esc(s.name)}</h1>
+      <button class="icon-btn card ${isFav() ? 'on' : ''}" data-star aria-label="Favorit">${I.star}</button></div>
+    <div class="chips" data-chips></div>
+    <div class="card list" data-list><div class="skeleton"></div><div class="skeleton"></div><div class="skeleton"></div></div>
+    <div class="hint" data-rt></div>`;
+  $('[data-star]').onclick = (e) => {
+    haptic(); const on = toggleFav('stations', s.key);
+    e.currentTarget.classList.toggle('on', on); toast(on ? 'Zu Favoriten hinzugefügt' : 'Aus Favoriten entfernt');
+  };
+  let last = null;
+  const render = async (refetch) => {
+    if (refetch || !last) { await refreshRealtime(); last = await departures(idx, { limit: 200, from: nowSec() - 1800 }); }
+    const box = $('[data-list]'); if (!box) return;
+    if (last.missing) { box.innerHTML = `<div class="empty"><b>Keine Fahrplandaten für heute</b>Die Daten im Repository müssen aktualisiert werden.</div>`; return; }
+    const routes = [...new Map(last.list.map((d) => [d.route.i, d.route])).values()].sort((a, b) => a.short.localeCompare(b.short, 'de', { numeric: true }));
+    $('[data-chips]').innerHTML = routes.length > 1 ? [`<button class="chip card ${filter === null ? 'on' : ''}" data-f="">Alle</button>`, ...routes.map((r) => `<button class="chip card ${filter === r.i ? 'on' : ''}" data-f="${r.i}">${lineBadge(r, 'sm')}</button>`)].join('') : '';
+    const now = nowSec();
+    const list = last.list.filter((d) => filter === null || d.route.i === filter)
+      .map((d) => { const dl = delayFor(d.trip, idx); return { ...d, dl, real: d.dep + (dl || 0) }; })
+      .filter((d) => d.real >= now - 30)
+      .sort((a, b) => a.real - b.real);
+    const rows = [];
+    for (const d of list) {
+      const { dl, real } = d;
+      if (rows.length >= limit) break;
+      const canc = isCancelled(d.trip);
+      rows.push(`<a class="item dep ${canc ? 'cancel' : ''}" href="#/trip/${last.w.base}/${d.tripIdx}/${idx}">
+        ${lineBadge(d.route)}
+        <div class="grow"><div class="title">${esc(d.trip.h)}</div><div class="meta">${dl !== null ? '<span class="live"></span>' : ''}${canc ? 'Fällt aus' : 'nächster Halt ' + esc(D.stations[d.next]?.name || '')}</div></div>
+        <div class="when"><div class="big num">${relTxt(real)}</div><div class="plan num">${dl ? `<s>${hm(d.dep)}</s> ` : hm(d.dep) + ' '}${delayBadge(dl)}</div></div></a>`);
+    }
+    box.innerHTML = rows.length ? rows.join('') + (list.length > limit ? '<button class="more" data-more>Weitere Abfahrten</button>' : '') : `<div class="empty"><b>Keine Abfahrten mehr</b>Heute fährt hier nichts mehr${filter !== null ? ' auf dieser Linie' : ''}.</div>`;
+    const rt = rtState();
+    $('[data-rt]').innerHTML = rt.configured ? (rt.ok ? '<span class="live"></span>Live-Daten aktiv' + (D.demo ? ' (simuliert)' : '') : 'Live-Daten nicht erreichbar – Fahrplanzeiten') : 'Fahrplanzeiten · Live-Feed in „Stil“ einrichten';
+  };
+  $('[data-chips]').onclick = (e) => { const b = e.target.closest('[data-f]'); if (!b) return; haptic(); filter = b.dataset.f === '' ? null : +b.dataset.f; render(); };
+  $('[data-list]').addEventListener('click', (e) => { if (e.target.closest('[data-more]')) { limit += 30; render(); } });
+  await render(true);
+  every(15000, () => render(false));
+  every(45000, () => render(true));
+}
+
+// ============ Ansicht: Fahrt ============
+async function viewTrip(baseKey, tripIdx, fromIdx) {
+  const base = parseDateKey(baseKey);
+  const w = await getWindow(base);
+  const trip = w.trips[tripIdx]; if (!trip) return viewNotFound();
+  const route = D.routes[trip.r];
+  const stops = tripStops(w, tripIdx);
+  const dayShift = Math.round((midnight() - base) / 1000); // falls Basis ≠ heute
+  view.innerHTML = `
+    <div class="top"><button class="icon-btn card" data-back aria-label="Zurück">${I.back}</button>
+      ${lineBadge(route)}<div style="flex:1;min-width:0"><div class="sub">${esc(route.long || 'Linie ' + route.short)}</div><h1 class="sm" style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${esc(trip.h)}</h1></div>
+      <button class="icon-btn card ${favs.lines.includes(route.id) ? 'on' : ''}" data-star aria-label="Linie merken">${I.star}</button></div>
+    <div class="card timeline" style="${lineVars(route)}" data-tl></div>
+    <a class="btn ghost" href="#/line/${encodeURIComponent(route.id)}">Alle Halte der Linie ${esc(route.short)}</a>`;
+  $('[data-back]').onclick = () => (history.length > 1 ? history.back() : (location.hash = '#/'));
+  $('[data-star]').onclick = (e) => { haptic(); const on = toggleFav('lines', route.id); e.currentTarget.classList.toggle('on', on); toast(on ? `Linie ${route.short} gemerkt` : 'Linie entfernt'); };
+  const render = async () => {
+    await refreshRealtime();
+    const now = nowSec() + dayShift;
+    let cur = -1;
+    stops.forEach((st, k) => { const dl = delayFor(trip, st.station) || 0; if (st.dep + dl <= now) cur = k; });
+    const tl = $('[data-tl]'); if (!tl) return;
+    tl.innerHTML = stops.map((st, k) => {
+      const dl = delayFor(trip, st.station);
+      const t = k === 0 ? st.dep : st.arr;
+      const cls = [k < cur ? 'past' : '', k === cur ? 'here' : '', st.station === fromIdx ? 'mine' : ''].join(' ');
+      return `<a class="stop ${cls}" href="#/station/${st.station}">
+        <div class="t">${hm(t)}${dl ? `<small style="color:var(--${dl >= 300 ? 'bad' : 'warn'})">${hm(t + dl)}</small>` : ''}</div>
+        <div class="rail"><i></i></div>
+        <div class="n">${esc(D.stations[st.station].name)}</div><div class="go">${I.chev}</div></a>`;
+    }).join('');
+    // Bus-Symbol zwischen zwei Halten
+    if (cur >= 0 && cur < stops.length - 1) {
+      const a = stops[cur], b = stops[cur + 1], dl = delayFor(trip, b.station) || 0;
+      const f = Math.min(1, Math.max(0, (now - a.dep - dl) / Math.max(60, b.arr - a.dep)));
+      const el = $$('.stop', tl)[cur];
+      if (el) {
+        const rail = $('.rail', el); const h = el.offsetHeight;
+        rail.insertAdjacentHTML('beforeend', `<span class="bus-pos" style="top:${11 + f * h}px">${I.bus}</span>`);
+      }
+    }
+    if (fromIdx !== undefined) {
+      const mine = $('.stop.mine', tl);
+      if (mine && !render.scrolled) { render.scrolled = true; mine.scrollIntoView({ block: 'center', behavior: settings.motion ? 'smooth' : 'auto' }); }
+    }
+  };
+  await render();
+  every(15000, render);
+}
+
+// ============ Ansicht: Linie ============
+async function viewLine(routeId) {
+  const route = D.routes.find((r) => r.id === routeId); if (!route) return viewNotFound();
+  const w = await getWindow();
+  // je Richtung (Ziel) die Fahrt mit den meisten Halten
+  const best = new Map();
+  for (const [ti, ids] of w.byTrip) {
+    const t = w.trips[ti]; if (t.r !== route.i) continue;
+    const cur = best.get(t.h); if (!cur || ids.length > cur.n) best.set(t.h, { ti, n: ids.length });
+  }
+  const dirs = [...best.entries()].sort((a, b) => b[1].n - a[1].n).slice(0, 4);
+  let dirI = 0;
+  view.innerHTML = `
+    <div class="top"><button class="icon-btn card" data-back aria-label="Zurück">${I.back}</button>${lineBadge(route)}
+      <h1 class="sm" style="flex:1">${esc(route.long || 'Linie ' + route.short)}</h1>
+      <button class="icon-btn card ${favs.lines.includes(route.id) ? 'on' : ''}" data-star aria-label="Linie merken">${I.star}</button></div>
+    ${dirs.length > 1 ? seg('dir', dirs.map(([h], i) => [i, '→ ' + h]), 0) : ''}
+    <div class="card timeline" style="${lineVars(route)}" data-tl></div>`;
+  $('[data-back]').onclick = () => (history.length > 1 ? history.back() : (location.hash = '#/'));
+  $('[data-star]').onclick = (e) => { haptic(); const on = toggleFav('lines', route.id); e.currentTarget.classList.toggle('on', on); toast(on ? `Linie ${route.short} gemerkt` : 'Linie entfernt'); };
+  const render = () => {
+    if (!dirs.length) { $('[data-tl]').innerHTML = '<div class="empty"><b>Heute kein Betrieb</b></div>'; return; }
+    const stops = tripStops(w, dirs[dirI][1].ti);
+    $('[data-tl]').innerHTML = stops.map((st) => `<a class="stop" href="#/station/${st.station}"><div class="t"></div><div class="rail"><i></i></div><div class="n">${esc(D.stations[st.station].name)}</div><div class="go">${I.chev}</div></a>`).join('');
+  };
+  const sg = $('[data-seg="dir"]');
+  if (sg) sg.onclick = (e) => { const b = e.target.closest('button'); if (!b) return; $$('button', sg).forEach((x) => x.classList.toggle('on', x === b)); dirI = +b.dataset.v; layoutSegs(); render(); };
+  render(); requestAnimationFrame(() => layoutSegs());
+}
+
+// ============ Ansicht: Route ============
+const routeState = { from: null, to: null, when: null, open: -1 };
+async function viewRoute(params) {
+  if (params.get('from')) routeState.from = params.get('from');
+  if (params.get('to')) routeState.to = params.get('to');
+  const A = D.byKey.get(routeState.from), B = D.byKey.get(routeState.to);
+  const isFav = () => favs.routes.some((r) => r.from === routeState.from && r.to === routeState.to);
+  const whenTxt = routeState.when ? routeState.when.toLocaleString('de-AT', { weekday: 'short', day: 'numeric', month: 'numeric', hour: '2-digit', minute: '2-digit' }) : 'Jetzt';
+  view.innerHTML = `
+    <div class="top"><h1 style="flex:1">Route</h1>${A && B ? `<button class="icon-btn card ${isFav() ? 'on' : ''}" data-star aria-label="Weg merken">${I.star}</button>` : ''}</div>
+    <div class="card route-box">
+      <div class="item" data-pick="from"><span class="dot"></span><div class="grow"><div class="meta">Von</div><div class="title ${A ? '' : 'placeholder'}">${A ? esc(A.name) : 'Start wählen'}</div></div></div>
+      <div class="item" data-pick="to"><span class="dot end"></span><div class="grow"><div class="meta">Nach</div><div class="title ${B ? '' : 'placeholder'}">${B ? esc(B.name) : 'Ziel wählen'}</div></div></div>
+      <button class="icon-btn card swap" data-swap aria-label="Tauschen">${I.swap}</button>
+    </div>
+    <div class="chips">
+      <button class="chip card ${!routeState.when ? 'on' : ''}" data-when="0">${I.clock}Jetzt</button>
+      <button class="chip card" data-when="30">+30 min</button>
+      <button class="chip card" data-when="60">+1 h</button>
+      <label class="chip card ${routeState.when ? 'on' : ''}" style="position:relative">${routeState.when ? esc(whenTxt) : 'Zeit wählen'}<input type="datetime-local" data-dt style="position:absolute;inset:0;opacity:0"></label>
+    </div>
+    <div data-res></div>`;
+  $$('[data-pick]').forEach((el) => (el.onclick = async () => {
+    const s = await openPicker(el.dataset.pick === 'from' ? 'Von' : 'Nach');
+    if (s) { routeState[el.dataset.pick] = s.key; routeState.open = -1; history.replaceState(null, '', `#/route?from=${encodeURIComponent(routeState.from || '')}&to=${encodeURIComponent(routeState.to || '')}`); viewRoute(new URLSearchParams()); }
+  }));
+  $('[data-swap]').onclick = () => { haptic(); [routeState.from, routeState.to] = [routeState.to, routeState.from]; history.replaceState(null, '', `#/route?from=${encodeURIComponent(routeState.from || '')}&to=${encodeURIComponent(routeState.to || '')}`); viewRoute(new URLSearchParams()); };
+  $$('[data-when]').forEach((b) => (b.onclick = () => {
+    const m = +b.dataset.when; routeState.when = m ? new Date(Date.now() + m * 60000) : null; viewRoute(new URLSearchParams());
+  }));
+  $('[data-dt]').onchange = (e) => { if (e.target.value) { routeState.when = new Date(e.target.value); viewRoute(new URLSearchParams()); } };
+  $('[data-star]')?.addEventListener('click', (e) => {
+    haptic(); const on = toggleFav('routes', { from: routeState.from, to: routeState.to }, (a, b) => a.from === b.from && a.to === b.to);
+    e.currentTarget.classList.toggle('on', on); toast(on ? 'Weg gemerkt' : 'Weg entfernt');
+  });
+
+  const res = $('[data-res]');
+  if (!A || !B) {
+    res.innerHTML = favs.routes.length ? `<div class="section-h"><h2>Meine Wege</h2></div><div class="card list">${favs.routes.map((r) => `<a class="item pressable" href="#/route?from=${encodeURIComponent(r.from)}&to=${encodeURIComponent(r.to)}"><span class="ico">${I.route}</span><div class="grow"><div class="title">${esc(short(r.from))}</div><div class="meta">→ ${esc(short(r.to))}</div></div>${I.chev}</a>`).join('')}</div>` : `<div class="card empty"><b>Wohin soll’s gehen?</b>Wähle Start und Ziel. Häufige Wege kannst du mit dem Stern speichern.</div>`;
+    return;
+  }
+  if (A.i === B.i) { res.innerHTML = '<div class="card empty"><b>Start und Ziel sind gleich</b></div>'; return; }
+  res.innerHTML = '<div class="card list"><div class="skeleton"></div><div class="skeleton"></div><div class="skeleton"></div></div>';
+  const when = routeState.when || new Date();
+  const base = midnight(when);
+  await refreshRealtime();
+  const out = await findJourneys(A.i, B.i, base, secOfDay(when), 5);
+  if (out.missing) { res.innerHTML = '<div class="card empty"><b>Keine Fahrplandaten für diesen Tag</b></div>'; return; }
+  if (!out.list.length) { res.innerHTML = '<div class="card empty"><b>Keine Verbindung gefunden</b>Versuch eine spätere Zeit oder eine Haltestelle in der Nähe.</div>'; return; }
+  res.innerHTML = out.list.map((j, k) => journeyCard(j, k, base)).join('') + '<div class="hint">Umstiegszeit mind. 2 min · Fußwege bis 400 m</div>';
+  res.onclick = (e) => {
+    const c = e.target.closest('.journey'); if (!c || e.target.closest('a')) return;
+    haptic(); const k = +c.dataset.k; routeState.open = routeState.open === k ? -1 : k;
+    $$('.journey', res).forEach((x) => x.classList.toggle('open', +x.dataset.k === routeState.open));
+  };
+}
+function journeyCard(j, k, base) {
+  const w = j.w; const dayTag = (s) => (s >= 86400 ? ' <small>+1</small>' : '');
+  const rides = j.legs.filter((l) => !l.walk);
+  const firstDl = rides[0] ? delayFor(w.trips[rides[0].trip], rides[0].from) : null;
+  const summary = j.legs.map((l) => l.walk ? `${I.walk}${Math.round((l.arr - l.dep) / 60)}'` : lineBadge(D.routes[w.trips[l.trip].r], 'sm')).join(I.chev);
+  const detail = j.legs.map((l, i) => {
+    if (l.walk) return `<div class="leg walk"><div class="t">${hm(l.dep)}</div><div class="rail"><i style="border-color:var(--muted)"></i></div><div class="info"><div class="s">${esc(D.stations[l.from].name)}</div><div class="m">${I.walk} ${Math.max(1, Math.round((l.arr - l.dep) / 60))} min Fußweg</div></div></div>`;
+    const t = w.trips[l.trip], r = D.routes[t.r];
+    const dl = delayFor(t, l.from);
+    const n = tripStops(w, l.trip); const a = n.findIndex((s) => s.station === l.from), b = n.findIndex((s) => s.station === l.to);
+    return `<div class="leg" style="${lineVars(r)}"><div class="t">${hm(l.dep)}</div><div class="rail"><i></i></div><div class="info">
+      <div class="s">${esc(D.stations[l.from].name)}</div>
+      <div class="m">${lineBadge(r, 'sm')}<a href="#/trip/${w.base}/${l.trip}/${l.from}" style="color:var(--accent);font-weight:600">→ ${esc(t.h)}</a> ${delayBadge(dl)}</div>
+      <div class="m">an ${hm(l.arr)} · ${Math.max(0, b - a - 1)} Zwischenhalte · ${durTxt(l.arr - l.dep)}</div></div></div>`;
+  }).join('');
+  const last = j.legs[j.legs.length - 1];
+  return `<div class="card journey pressable ${routeState.open === k ? 'open' : ''}" data-k="${k}">
+    <div class="row1"><div class="times num">${hm(j.dep)} – ${hm(j.arr)}${dayTag(j.arr)}</div><div class="dur">${durTxt(j.arr - j.dep)}</div></div>
+    <div class="legs">${summary}<span style="margin-left:auto">${j.changes <= 0 ? 'direkt' : j.changes + ' Umstieg' + (j.changes > 1 ? 'e' : '')}</span></div>
+    ${firstDl !== null ? `<div class="legs">${'<span class="live"></span>'}Abfahrt ${relTxt(j.dep + (firstDl || 0))} ${delayBadge(firstDl)}</div>` : `<div class="legs">Abfahrt ${relTxt(j.dep)}</div>`}
+    <div class="detail">${detail}<div class="leg last"><div class="t">${hm(last.arr)}</div><div class="rail"><i style="background:var(--accent);border-color:var(--accent)"></i></div><div class="info"><div class="s">${esc(D.stations[last.to].name)}</div></div></div></div>
+  </div>`;
+}
+
+// ============ Ansicht: Einstellungen ============
+function viewSettings() {
+  const st = dataStatus(); const rt = rtState();
+  const fsPct = Math.round(((settings.fontScale - 0.85) / 0.45) * 100);
+  const demoRoute = D.routes[0] || { short: '10', color: settings.accent };
+  view.innerHTML = `
+    <div class="top"><h1>Stil</h1></div>
+    <div class="section-h"><h2>Vorschau</h2></div>
+    <div class="card list preview">
+      <div class="item dep">${lineBadge(demoRoute)}<div class="grow"><div class="title">Dornbirn Bahnhof</div><div class="meta"><span class="live"></span>nächster Halt Schwarzach Zentrum</div></div><div class="when"><div class="big num">4<small>min</small></div><div class="plan num"><s>08:12</s> <span class="delay late">+2</span></div></div></div>
+      <div class="item dep">${lineBadge(D.routes[3] || demoRoute)}<div class="grow"><div class="title">Lustenau Millennium Park</div><div class="meta">nächster Halt Dornbirn Marktplatz</div></div><div class="when"><div class="big num">11<small>min</small></div><div class="plan num">08:21 <span class="delay ok">pünktlich</span></div></div></div>
+    </div>
+
+    <div class="card set"><h3>Stil</h3>${seg('style', [['glass', 'Liquid Glass'], ['matte', 'Matt']], settings.style)}</div>
+    <div class="card set"><h3>Erscheinung</h3>${seg('theme', [['auto', 'Automatisch'], ['light', 'Hell'], ['dark', 'Dunkel']], settings.theme)}</div>
+    <div class="card set"><h3>Akzentfarbe</h3>
+      <div class="swatches">${ACCENTS.map(([n, c]) => `<button class="swatch ${settings.accent.toLowerCase() === c.toLowerCase() ? 'on' : ''}" style="--c:${c}" data-accent="${c}" aria-label="${n}"></button>`).join('')}
+        <label class="swatch custom ${ACCENTS.some(([, c]) => c.toLowerCase() === settings.accent.toLowerCase()) ? '' : 'on'}" style="--c:${settings.accent}" aria-label="Eigene Farbe"><input type="color" value="${settings.accent}" data-custom></label></div></div>
+    <div class="card set"><h3>Kartengröße</h3>${seg('cardSize', [['s', 'Klein'], ['m', 'Mittel'], ['l', 'Groß']], settings.cardSize)}</div>
+    <div class="card set"><h3>Dichte</h3>${seg('density', [['compact', 'Kompakt'], ['normal', 'Normal'], ['airy', 'Luftig']], settings.density)}</div>
+    <div class="card set"><h3>Schriftgröße <span data-fs>${Math.round(settings.fontScale * 100)} %</span></h3>
+      <input class="range" type="range" min="0.85" max="1.3" step="0.05" value="${settings.fontScale}" style="--p:${fsPct}%" data-font></div>
+    <div class="card set">
+      <div class="toggle-row"><div class="grow"><div>Countdown</div><div class="meta">„in 4 min“ statt Uhrzeit</div></div><button class="switch ${settings.countdown ? 'on' : ''}" data-sw="countdown" aria-label="Countdown"></button></div>
+      <div class="toggle-row"><div class="grow"><div>Animationen</div><div class="meta">Weiche Übergänge und Bewegungen</div></div><button class="switch ${settings.motion ? 'on' : ''}" data-sw="motion" aria-label="Animationen"></button></div>
+    </div>
+
+    <div class="section-h"><h2>Daten</h2></div>
+    <div class="card set">
+      <h3>Live-Verspätungen ${rt.configured ? (rt.ok ? '<span><span class="live"></span>aktiv</span>' : '<span>nicht erreichbar</span>') : '<span>aus</span>'}</h3>
+      ${D.demo ? `<div class="toggle-row"><div class="grow"><div>Simulierte Verspätungen</div><div class="meta">Nur im Demo-Modus</div></div><button class="switch ${settings.demoLive ? 'on' : ''}" data-sw="demoLive" aria-label="Simulierte Verspätungen"></button></div>` : ''}
+      <input class="field" type="url" inputmode="url" placeholder="GTFS-Realtime-URL (TripUpdates)" value="${esc(settings.rtUrl)}" data-rturl>
+      <p>Der Feed muss Browser-Zugriffe erlauben (CORS). ${rt.error ? 'Letzter Fehler: ' + esc(rt.error) : ''}</p>
+    </div>
+    <div class="card set">
+      <h3>Fahrplan</h3>
+      <p style="margin:0">${st.demo ? 'Demo-Daten (erfunden).' : `Gültig ${fmtKey(st.from)} – ${fmtKey(st.to)}${st.stale ? ' · <b style="color:var(--bad)">abgelaufen</b>' : ''}`}<br>
+      ${D.stations.length} Haltestellen · ${D.routes.length} Linien · Stand ${new Date(st.generated).toLocaleDateString('de-AT')}${st.demo ? '' : '<br>' + esc(D.meta.source || '')}</p>
+    </div>
+    <div class="card list">
+      <button class="item pressable" data-clearfav style="width:100%;text-align:left"><span class="ico">${I.trash}</span><div class="grow"><div class="title">Favoriten löschen</div></div></button>
+      <button class="item pressable" data-reset style="width:100%;text-align:left"><span class="ico">${I.swap}</span><div class="grow"><div class="title">Stil zurücksetzen</div></div></button>
+    </div>
+    <div class="hint">Alle Einstellungen bleiben nur auf diesem Gerät.</div>`;
+
+  view.onclick = (e) => {
+    const sb = e.target.closest('.seg button');
+    if (sb) {
+      const sg = sb.closest('.seg'); haptic();
+      $$('button', sg).forEach((b) => b.classList.toggle('on', b === sb)); layoutSegs(sg);
+      setSetting(sg.dataset.seg, sb.dataset.v); requestAnimationFrame(() => layoutSegs());
+      return;
+    }
+    const sw = e.target.closest('[data-accent]');
+    if (sw) { haptic(); setSetting('accent', sw.dataset.accent); $$('.swatch').forEach((x) => x.classList.toggle('on', x === sw)); return; }
+    const t = e.target.closest('[data-sw]');
+    if (t) { haptic(); const k = t.dataset.sw; setSetting(k, !settings[k]); t.classList.toggle('on', settings[k]); return; }
+    if (e.target.closest('[data-reset]')) { resetSettings(); viewSettings(); toast('Stil zurückgesetzt'); return; }
+    if (e.target.closest('[data-clearfav]')) {
+      if (confirm('Alle Favoriten und Wege löschen?')) { favs.stations = []; favs.lines = []; favs.routes = []; favs.recent = []; saveFavs(); toast('Favoriten gelöscht'); }
+    }
+  };
+  $('[data-custom]').oninput = (e) => {
+    setSetting('accent', e.target.value);
+    const c = $('.swatch.custom'); c.style.setProperty('--c', e.target.value);
+    $$('.swatch').forEach((x) => x.classList.toggle('on', x === c));
+  };
+  $('[data-font]').oninput = (e) => {
+    const v = +e.target.value; setSetting('fontScale', v);
+    e.target.style.setProperty('--p', Math.round(((v - 0.85) / 0.45) * 100) + '%');
+    $('[data-fs]').textContent = Math.round(v * 100) + ' %';
+    layoutSegs();
+  };
+  $('[data-rturl]').onchange = async (e) => {
+    setSetting('rtUrl', e.target.value.trim());
+    const r = await refreshRealtime(true);
+    toast(!settings.rtUrl ? 'Live-Feed entfernt' : r.ok ? `Live-Feed verbunden (${r.delays.size} Fahrten)` : 'Feed nicht erreichbar');
+    if (location.hash.startsWith('#/settings')) viewSettings();
+  };
+  requestAnimationFrame(() => layoutSegs());
+}
+
+function viewNotFound() {
+  view.innerHTML = `<div class="card empty" style="margin-top:40px"><b>Nicht gefunden</b>Diese Seite gibt es (heute) nicht.<br><br><a class="btn" href="#/">Zur Startseite</a></div>`;
+}
+
+// ============ Router ============
+async function route() {
+  clearTimers(); view.onclick = null;
+  const [path, qs] = (location.hash.slice(1) || '/').split('?');
+  const parts = path.split('/').filter(Boolean);
+  const params = new URLSearchParams(qs || '');
+  const tab = parts[0] === 'route' ? 'route' : parts[0] === 'settings' ? 'settings' : 'home';
+  $$('.tabbar a').forEach((a) => a.classList.toggle('on', a.dataset.tab === tab));
+  if (!D.ready) return;
+  try {
+    switch (parts[0]) {
+      case undefined: await viewHome(); break;
+      case 'station': await viewStation(+parts[1]); break;
+      case 'trip': await viewTrip(parts[1], +parts[2], parts[3] !== undefined ? +parts[3] : undefined); break;
+      case 'line': await viewLine(decodeURIComponent(parts[1])); break;
+      case 'route': await viewRoute(params); break;
+      case 'settings': viewSettings(); break;
+      default: viewNotFound();
+    }
+  } catch (err) {
+    console.error(err);
+    view.innerHTML = `<div class="card empty" style="margin-top:40px"><b>Da ist etwas schiefgelaufen</b>${esc(err.message)}<br><br><a class="btn" href="#/">Zur Startseite</a></div>`;
+  }
+  window.scrollTo({ top: 0 });
+}
+addEventListener('hashchange', route);
+document.addEventListener('visibilitychange', () => { if (!document.hidden && D.ready) route(); });
+
+// Tab-Leiste: erneutes Tippen scrollt nach oben
+$('.tabbar').addEventListener('click', (e) => {
+  const a = e.target.closest('a'); if (!a) return; haptic();
+  if (a.classList.contains('on') && location.hash === a.getAttribute('href')) { e.preventDefault(); window.scrollTo({ top: 0, behavior: 'smooth' }); }
+});
+
+// ============ Start ============
+(async () => {
+  view.innerHTML = '<div class="card list" style="margin-top:60px"><div class="skeleton"></div><div class="skeleton"></div><div class="skeleton"></div></div>';
+  try { await initData(); } catch (e) {
+    view.innerHTML = `<div class="card empty" style="margin-top:60px"><b>Daten konnten nicht geladen werden</b>${esc(e.message)}<br>Bist du offline? Beim ersten Start braucht die App Internet.</div>`;
+    return;
+  }
+  route();
+  if ('serviceWorker' in navigator && location.protocol !== 'file:') navigator.serviceWorker.register('sw.js').catch(() => {});
+})();
