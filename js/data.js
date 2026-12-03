@@ -100,14 +100,18 @@ export async function getWindow(base = midnight()) {
     if (!parts.some((p) => p.off === 0)) return { base: bk, missing: true, trips: [], c: new Int32Array(0), n: 0 };
     const trips = []; const rows = [];
     for (const { off, dk, f } of parts) {
-      const tOff = trips.length;
-      for (const t of f.t) trips.push({ r: t[0], h: t[1], id: t[2], day: dk });
-      const c = f.c; const shift = off * DAY;
-      for (let q = 0; q < c.length; q += 5) {
-        const dep = c[q + 2] + shift;
-        if (off === -1 && dep < 0) continue;
-        if (off === 1 && dep > 6 * 3600 + DAY) continue;
-        rows.push(c[q], c[q + 1], dep, c[q + 3] + shift, c[q + 4] + tOff);
+      const shift = off * DAY;
+      for (const t of f.t) {
+        const start = t[5] + shift;
+        // Vortag: nur Fahrten, die nach Mitternacht noch unterwegs sind; Folgetag: nur früher Morgen
+        const pat = f.p[t[3]], prof = f.o[t[4]];
+        if (off === -1 && start + prof[prof.length - 1] < 0) continue;
+        if (off === 1 && start > 6 * 3600 + DAY) continue;
+        const ti = trips.length;
+        trips.push({ r: t[0], h: t[1], id: t[2], day: dk });
+        for (let k = 0; k < pat.length - 1; k++) {
+          rows.push(pat[k], pat[k + 1], start + prof[2 * k + 1], start + prof[2 * k + 2], ti);
+        }
       }
     }
     // nach Abfahrt sortieren
@@ -167,7 +171,9 @@ export function dataStatus() {
     demo: D.demo,
     generated: m.generated,
     from: m.from, to: m.to,
-    stale: today > m.to,
+    feedStart: m.feedStart, feedEnd: m.feedEnd,
+    notYet: !!m.feedStart && today < m.feedStart,
+    stale: today > m.to || (!!m.feedEnd && today > m.feedEnd),
     daysLeft: Math.round((parseDateKey(m.to) - midnight()) / 864e5),
   };
 }

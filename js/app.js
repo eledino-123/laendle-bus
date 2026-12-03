@@ -148,7 +148,8 @@ const fmtDist = (d) => (d < 1000 ? `${Math.round(d / 10) * 10} m` : `${(d / 1000
 function dataBanner() {
   const st = dataStatus();
   if (st.demo) return `<div class="card banner">${I.warn}<div><b>Demo-Modus.</b> Orte sind echt, Linien und Zeiten erfunden. Echte VMOBIL-Daten kommen, sobald der GTFS-Feed im Repository eingerichtet ist (siehe README).</div></div>`;
-  if (st.stale) return `<div class="card banner">${I.warn}<div><b>Fahrplandaten abgelaufen</b> (gültig bis ${fmtKey(st.to)}). Der automatische Daten-Build im Repository läuft offenbar nicht mehr.</div></div>`;
+  if (st.notYet) return `<div class="card banner">${I.warn}<div><b>Neuer Fahrplan ab ${fmtKey(st.feedStart)}.</b> Die hinterlegten Daten gelten erst ab dann – bis dahin werden keine Abfahrten angezeigt.</div></div>`;
+  if (st.stale) return `<div class="card banner">${I.warn}<div><b>Fahrplandaten abgelaufen</b> (gültig bis ${fmtKey(st.feedEnd && st.feedEnd < st.to ? st.feedEnd : st.to)}). Bitte neue GTFS-Datei hochladen.</div></div>`;
   return '';
 }
 const fmtKey = (k) => `${k.slice(6, 8)}.${k.slice(4, 6)}.${k.slice(0, 4)}`;
@@ -213,6 +214,7 @@ async function viewStation(idx) {
   view.innerHTML = `
     <div class="top"><a class="icon-btn card" href="#/" aria-label="Zurück">${I.back}</a><h1 class="sm">${esc(s.name)}</h1>
       <button class="icon-btn card ${isFav() ? 'on' : ''}" data-star aria-label="Favorit">${I.star}</button></div>
+    ${dataStatus().notYet || dataStatus().stale ? dataBanner() : ''}
     <div class="chips" data-chips></div>
     <div class="card list" data-list><div class="skeleton"></div><div class="skeleton"></div><div class="skeleton"></div></div>
     <div class="hint" data-rt></div>`;
@@ -449,8 +451,8 @@ function viewSettings() {
     </div>
     <div class="card set">
       <h3>Fahrplan</h3>
-      <p style="margin:0">${st.demo ? 'Demo-Daten (erfunden).' : `Gültig ${fmtKey(st.from)} – ${fmtKey(st.to)}${st.stale ? ' · <b style="color:var(--bad)">abgelaufen</b>' : ''}`}<br>
-      ${D.stations.length} Haltestellen · ${D.routes.length} Linien · Stand ${new Date(st.generated).toLocaleDateString('de-AT')}${st.demo ? '' : '<br>' + esc(D.meta.source || '')}</p>
+      <p style="margin:0">${st.demo ? 'Demo-Daten (erfunden).' : `Fahrplan gültig ${fmtKey(st.feedStart || st.from)} – ${fmtKey(st.feedEnd || st.to)}${st.stale ? ' · <b style="color:var(--bad)">abgelaufen</b>' : ''}`}<br>
+      ${D.stations.length} Haltestellen · ${D.routes.length} Linien · Stand ${new Date(st.generated).toLocaleDateString('de-AT')}${st.demo ? '' : `<br>${esc(D.meta.source || '')}<br>Lizenz: <a href="https://data.mobilitaetsverbuende.at/" target="_blank" rel="noopener" style="color:var(--accent)">Datenlizenz Mobilitätsverbünde Österreich</a>. Daten für die App umgewandelt (verändert). Keine Gewähr für Richtigkeit.`}</p>
     </div>
     <div class="card list">
       <button class="item pressable" data-clearfav style="width:100%;text-align:left"><span class="ico">${I.trash}</span><div class="grow"><div class="title">Favoriten löschen</div></div></button>

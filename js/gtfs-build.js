@@ -4,7 +4,8 @@
 // Ausgabe:
 //   meta     { generated, from, to, days: { "YYYYMMDD": dayKey }, demo, source }
 //   stations { s: [[name, lat, lon, key]], r: [[route_id, short, long, color, textColor, type]] }
-//   dayFiles { dayKey: { t: [[routeIdx, headsign, gtfsTripId]], c: [depSt, arrSt, depSec, arrSec, tripIdx, ...] } }
+//   dayFiles { dayKey: { v: 2, p: [[stationIdx…]], o: [[arr0, dep0, arr1, dep1…]],
+//                        t: [[routeIdx, headsign, gtfsTripId, patternIdx, profileIdx, startSec]] } }
 //   stopMap  { gtfs_stop_id: stationIdx }   (für GTFS-Realtime)
 
 export function parseCSV(text, onRow) {
@@ -99,10 +100,14 @@ export function buildFromGTFS(files, opts) {
     let name = (s.stop_name || '').trim();
     let key;
     const parent = s.parent_station && rawStops.get(s.parent_station);
+    // Österreichische IDs folgen IFOPT: at:<Bereich>:<Haltestelle>:<Zone>:<Steig>
+    const ifopt = /^([a-z]{2}:\d+:\d+)(:|$)/i.exec(id);
     if (parent) { name = (parent.stop_name || name).trim(); key = 'p:' + s.parent_station; }
+    else if (ifopt) key = 'i:' + ifopt[1];
     else key = 'n:' + name.toLowerCase();
     const idx = getStation(key, name);
     const st = stations[idx];
+    if (!parent && name && name.length < st.name.length) st.name = name; // kürzester Name der Gruppe
     const lat = parseFloat(s.stop_lat), lon = parseFloat(s.stop_lon);
     if (isFinite(lat) && isFinite(lon)) { st.lat += lat; st.lon += lon; st.n++; }
     stopMap[id] = idx;
@@ -165,45 +170,57 @@ export function buildFromGTFS(files, opts) {
   });
   log(`Fahrplanzeiten: ${nST}`);
 
-  // Verbindungen pro Fahrt vorberechnen
+  // Halte je Fahrt → Muster (Stationsfolge) + Zeitprofil (relativ zur ersten Abfahrt)
   for (const [, t] of trips) {
     t.st.sort((a, b) => a[0] - b[0]);
-    // Zeitlose Zwischenhalte interpolieren (selten, aber erlaubt)
-    const st = t.st.filter((x) => x[1] >= 0 || x[2] >= 0);
-    const conns = [];
-    for (let k = 0; k < st.length - 1; k++) {
-      const a = st[k], b = st[k + 1];
-      if (a[3] === b[3]) continue;
-      conns.push([a[3], b[3], a[2], b[1]]);
+    const st = [];
+    for (const x of t.st) {
+      if (x[1] < 0 && x[2] < 0) continue; // zeitlose Halte überspringen
+      const last = st[st.length - 1];
+      if (last && last[3] === x[3]) { last[2] = x[2]; continue; } // gleicher Halt, anderer Steig
+      st.push(x);
     }
-    t.conns = conns;
-    if (!t.h && st.length) t.h = stations[st[st.length - 1][3]].name;
     t.st = null;
+    if (st.length < 2) { t.ok = false; continue; }
+    t.ok = true;
+    t.start = st[0][2];
+    t.pat = st.map((x) => x[3]).join(',');
+    t.prof = st.map((x) => (x[1] - t.start) + ',' + (x[2] - t.start)).join(',');
+    if (!t.h) t.h = stations[st[st.length - 1][3]].name;
   }
 
   // ---------- Tagestypen ----------
   const meta = { generated: new Date().toISOString(), from: dates[0], to: dates[dates.length - 1], days: {}, demo: !!opts.demo, source: opts.source || '' };
+  // Gültigkeit laut Feed: außerhalb davon zeigt die App nichts an (Lizenzbedingung)
+  if (files['feed_info.txt']) {
+    parseCSV(files['feed_info.txt'], (r) => {
+      if (r.feed_start_date) meta.feedStart = r.feed_start_date;
+      if (r.feed_end_date) meta.feedEnd = r.feed_end_date;
+      if (r.feed_version) meta.feedVersion = r.feed_version;
+    });
+  }
   const dayFiles = {};
   const bySig = new Map();
   for (const k of dates) {
+    if ((meta.feedStart && k < meta.feedStart) || (meta.feedEnd && k > meta.feedEnd)) active.get(k).clear();
     const sig = [...active.get(k)].sort().join('|');
     let key = bySig.get(sig);
     if (!key) {
       key = hash(sig || 'empty');
       bySig.set(sig, key);
       const set = active.get(k);
-      const tList = []; const cList = [];
+      // Format v2: p = Stationsfolgen, o = Zeitprofile [ank0,ab0,ank1,ab1,…],
+      //            t = [Linie, Ziel, gtfs_trip_id, Muster, Profil, Startzeit]
+      const pIdx = new Map(), oIdx = new Map(), p = [], o = [], tList = [];
       for (const [id, t] of trips) {
-        if (!set.has(t.s) || !t.conns.length) continue;
-        const ti = tList.length;
-        tList.push([t.r, t.h, id]);
-        for (const c of t.conns) cList.push([c[0], c[1], c[2], c[3], ti]);
+        if (!t.ok || !set.has(t.s)) continue;
+        let pi = pIdx.get(t.pat); if (pi === undefined) { pi = p.length; pIdx.set(t.pat, pi); p.push(t.pat.split(',').map(Number)); }
+        let oi = oIdx.get(t.prof); if (oi === undefined) { oi = o.length; oIdx.set(t.prof, oi); o.push(t.prof.split(',').map(Number)); }
+        tList.push([t.r, t.h, id, pi, oi, t.start]);
       }
-      cList.sort((a, b) => a[2] - b[2] || a[3] - b[3]);
-      const flat = new Array(cList.length * 5);
-      for (let q = 0; q < cList.length; q++) { const c = cList[q]; flat[q * 5] = c[0]; flat[q * 5 + 1] = c[1]; flat[q * 5 + 2] = c[2]; flat[q * 5 + 3] = c[3]; flat[q * 5 + 4] = c[4]; }
-      dayFiles[key] = { t: tList, c: flat };
-      log(`Tagestyp ${key}: ${tList.length} Fahrten, ${cList.length} Verbindungen`);
+      tList.sort((a, b) => a[5] - b[5]);
+      dayFiles[key] = { v: 2, p, o, t: tList };
+      log(`Tagestyp ${key}: ${tList.length} Fahrten, ${p.length} Muster, ${o.length} Zeitprofile`);
     }
     meta.days[k] = key;
   }
