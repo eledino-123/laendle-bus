@@ -1,0 +1,63 @@
+name: Build & Deploy
+
+on:
+  push:
+    branches: [main]
+  schedule:
+    - cron: '17 2 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+
+      - name: Fahrplandaten bauen
+        env:
+          GTFS_URL: ${{ secrets.GTFS_URL }}
+          DAYS: '28'
+        run: |
+          ZIP=$(ls gtfs/*.zip 2>/dev/null | head -n1 || true)
+          if [ -n "$GTFS_URL" ]; then
+            node scripts/build-data.mjs
+          elif [ -n "$ZIP" ]; then
+            node scripts/build-data.mjs "$ZIP"
+          else
+            echo "::warning::Kein GTFS_URL-Secret und keine gtfs/*.zip – App läuft im Demo-Modus."
+          fi
+
+      - name: Site zusammenstellen
+        run: |
+          mkdir -p _site
+          cp -r index.html manifest.webmanifest sw.js css js icons _site/
+          [ -d data ] && cp -r data _site/ || true
+          touch _site/.nojekyll
+          sed -i "s/const VERSION = 'v1'/const VERSION = '${GITHUB_SHA::8}'/" _site/sw.js
+
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: _site
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v4
