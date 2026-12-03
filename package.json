@@ -1,0 +1,10 @@
+{
+  "name": "laendle-bus",
+  "private": true,
+  "type": "module",
+  "description": "Persönliche Bus-App für Vorarlberg (PWA)",
+  "scripts": {
+    "build-data": "node scripts/build-data.mjs"
+  },
+  "engines": { "node": ">=20" }
+}
