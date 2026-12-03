@@ -5,7 +5,7 @@ const SHELL = `shell-${VERSION}`;
 const DATA = 'data-v1';
 const FILES = [
   './', 'index.html', 'manifest.webmanifest', 'css/app.css',
-  'js/app.js', 'js/data.js', 'js/router.js', 'js/realtime.js', 'js/settings.js', 'js/gtfs-build.js', 'js/demo.js',
+  'js/app.js', 'js/data.js', 'js/router.js', 'js/realtime.js', 'js/settings.js', 'js/gtfs-build.js', 'js/demo.js', 'js/places.js',
   'icons/icon.svg', 'icons/icon-192.png', 'icons/apple-touch-icon.png',
 ];
 
@@ -28,8 +28,8 @@ self.addEventListener('fetch', (e) => {
   if (p.includes('/data/day/')) { e.respondWith(cacheFirst(e.request, DATA)); return; }
   // meta/stations: Netz zuerst, offline aus dem Cache
   if (p.includes('/data/')) { e.respondWith(networkFirst(e.request, DATA)); return; }
-  // App-Hülle: schnell aus dem Cache, im Hintergrund aktualisieren
-  e.respondWith(staleWhileRevalidate(e.request, SHELL));
+  // App-Hülle: online immer die neueste Version (Updates sofort), offline aus dem Cache
+  e.respondWith(networkFirst(e.request, SHELL, 3500));
 });
 
 async function cacheFirst(req, name) {
@@ -40,19 +40,16 @@ async function cacheFirst(req, name) {
   if (res.ok) c.put(req, res.clone());
   return res;
 }
-async function networkFirst(req, name) {
+// Netz zuerst; bei Funkloch nach `timeout` ms auf den Cache ausweichen
+async function networkFirst(req, name, timeout = 0) {
   const c = await caches.open(name);
+  const net = fetch(req, { cache: 'no-cache' }).then((res) => { if (res.ok) c.put(req, res.clone()); return res; });
   try {
-    const res = await fetch(req, { cache: 'no-cache' });
-    if (res.ok) c.put(req, res.clone());
-    return res;
+    if (!timeout) return await net;
+    return await Promise.race([net, new Promise((_, rej) => setTimeout(() => rej(new Error('timeout')), timeout))]);
   } catch {
-    return (await c.match(req)) || new Response('', { status: 504 });
+    const hit = await c.match(req, { ignoreSearch: true });
+    if (hit) return hit;
+    try { return await net; } catch { return new Response('Offline', { status: 503 }); }
   }
-}
-async function staleWhileRevalidate(req, name) {
-  const c = await caches.open(name);
-  const hit = await c.match(req, { ignoreSearch: true });
-  const net = fetch(req).then((res) => { if (res.ok) c.put(req, res.clone()); return res; }).catch(() => null);
-  return hit || (await net) || new Response('Offline', { status: 503 });
 }

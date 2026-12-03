@@ -6,7 +6,8 @@ Persönliche Bus-App für Vorarlberg als Web-App (PWA): Abfahrtstafeln, Verbindu
 
 - **Abfahrten**: Favoriten-Haltestellen mit den nächsten Abfahrten, Haltestellen in der Nähe (GPS), Abfahrtstafel mit Linienfilter, Countdown und Live-Verspätung.
 - **Suche**: Haltestellensuche, die Umlaute in beiden Schreibweisen findet („horbranz“ und „hoerbranz“ finden Hörbranz).
-- **Route**: Verbindungssuche A → B mit Umstiegen (2 Min. Mindest-Umstiegszeit) und kurzen Fußwegen bis 400 m. Abfahrt jetzt, in 30 Min., in 1 h oder zu einer frei wählbaren Zeit.
+- **Adressen**: In der Suche lassen sich auch Adressen und Orte eingeben, z. B. „Neue Landstraße Mäder“. Die App zeigt dann die Haltestellen rundherum oder plant die Route ab bzw. bis zur Haustür. Die Adresssuche läuft über [Photon](https://photon.komoot.io) mit Daten von OpenStreetMap. Dabei wird nur der eingetippte Suchtext an diesen Dienst geschickt, nicht dein Standort.
+- **Route**: Verbindungssuche A → B mit Umstiegen (2 Min. Mindest-Umstiegszeit) und kurzen Fußwegen. Start und Ziel können Haltestellen, Adressen oder „Mein Standort“ sein. Abfahrt jetzt, in 30 Min., in 1 h oder zu einer frei wählbaren Zeit.
 - **Fahrtverlauf**: alle Halte einer Fahrt, die aktuelle Position und Verspätungen je Halt.
 - **Favoriten**: Haltestellen, Linien und Wege (A → B) mit dem Stern speichern.
 - **Stil**: Liquid Glass oder Matt, Hell/Dunkel/Automatisch, 8 Akzentfarben oder eine eigene Farbe, Kartengröße, Dichte, Schriftgröße, Animationen ein/aus, Countdown oder Uhrzeit. Alles bleibt in `localStorage` auf dem Gerät.

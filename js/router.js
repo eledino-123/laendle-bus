@@ -1,73 +1,97 @@
 // Verbindungssuche mit dem Connection Scan Algorithm (CSA).
+// Start und Ziel können Haltestellen oder beliebige Punkte (Adressen, Standort) sein.
 import { D, getWindow, distance } from './data.js';
 
 const MIN_CHANGE = 120;      // Umstiegszeit an derselben Station (s)
-const WALK_MAX = 400;        // max. Fußweg zwischen Stationen (m)
+const WALK_MAX = 400;        // max. Umsteige-Fußweg zwischen Stationen (m)
 const WALK_SPEED = 1.1;      // m/s inkl. Umweg
+const ACCESS_MAX = 1200;     // max. Fußweg von/zu einer Adresse (m)
+
+let grid = null; const CELL = 0.005;
+const gk = (a, b) => a + ',' + b;
+function getGrid() {
+  if (grid) return grid;
+  grid = new Map();
+  for (const s of D.stations) {
+    const key = gk(Math.floor(s.lat / CELL), Math.floor(s.lon / CELL));
+    let g = grid.get(key); if (!g) grid.set(key, (g = [])); g.push(s);
+  }
+  return grid;
+}
+/** Stationen im Umkreis: [[stationIdx, Gehzeit s, Meter]] */
+export function stationsAround(lat, lon, maxM) {
+  const g = getGrid(); const r = Math.ceil(maxM / 400);
+  const gx = Math.floor(lat / CELL), gy = Math.floor(lon / CELL); const out = [];
+  for (let dx = -r; dx <= r; dx++) for (let dy = -r; dy <= r; dy++) {
+    for (const s of g.get(gk(gx + dx, gy + dy)) || []) {
+      const d = distance(lat, lon, s.lat, s.lon);
+      if (d <= maxM) out.push([s.i, Math.round(d / WALK_SPEED), Math.round(d)]);
+    }
+  }
+  return out.sort((a, b) => a[1] - b[1]);
+}
 
 let footpaths = null;
 function getFootpaths() {
   if (footpaths) return footpaths;
-  footpaths = D.stations.map(() => []);
-  // Raster für schnelle Nachbarsuche
-  const cell = 0.005, grid = new Map();
-  const k = (a, b) => a + ',' + b;
-  D.stations.forEach((s) => {
-    const key = k(Math.floor(s.lat / cell), Math.floor(s.lon / cell));
-    let g = grid.get(key); if (!g) grid.set(key, (g = [])); g.push(s);
-  });
-  D.stations.forEach((s) => {
-    const gx = Math.floor(s.lat / cell), gy = Math.floor(s.lon / cell);
-    for (let dx = -1; dx <= 1; dx++) for (let dy = -1; dy <= 1; dy++) {
-      for (const o of grid.get(k(gx + dx, gy + dy)) || []) {
-        if (o.i === s.i) continue;
-        const d = distance(s.lat, s.lon, o.lat, o.lon);
-        if (d <= WALK_MAX) footpaths[s.i].push([o.i, Math.round(d / WALK_SPEED) + 60]);
-      }
-    }
-  });
+  footpaths = D.stations.map((s) => stationsAround(s.lat, s.lon, WALK_MAX).filter((x) => x[0] !== s.i).map(([o, t]) => [o, t + 60]));
   return footpaths;
 }
 
-/** Eine früheste Ankunft ab `t0`. Liefert Fahrtabschnitte oder null. */
-function scan(w, from, to, t0) {
+/** Ende eines Weges: Station → { egress: Sekunden Fußweg zum Ziel } */
+function endpoints(spec, max) {
+  if (spec.station !== undefined) return [[spec.station, 0]];
+  const near = stationsAround(spec.lat, spec.lon, max).slice(0, 25).map(([i, t]) => [i, t]);
+  return near;
+}
+
+function scan(w, origin, dest, t0) {
   const fp = getFootpaths();
   const n = D.stations.length;
-  const S = new Float64Array(n).fill(Infinity);   // früheste Ankunft
-  const T = new Int32Array(w.trips.length).fill(-1); // Einstiegsverbindung je Fahrt
-  const J = new Array(n);                          // Weg dorthin
-  S[from] = t0; J[from] = null;
-  for (const [o, dur] of fp[from]) if (t0 + dur < S[o]) { S[o] = t0 + dur; J[o] = { walk: true, from, dur }; }
+  const S = new Float64Array(n).fill(Infinity);
+  const T = new Int32Array(w.trips.length).fill(-1);
+  const J = new Array(n);
+  const isOriginStation = origin.station !== undefined;
+
+  for (const [st, dur] of endpoints(origin, ACCESS_MAX)) {
+    if (t0 + dur < S[st]) { S[st] = t0 + dur; J[st] = dur === 0 && isOriginStation ? null : { walk: true, from: -1, dur, at: t0 }; }
+  }
+  if (isOriginStation) {
+    for (const [o, dur] of fp[origin.station]) if (t0 + dur < S[o]) { S[o] = t0 + dur; J[o] = { walk: true, from: origin.station, dur, at: t0 }; }
+  }
+  const egress = new Map(endpoints(dest, ACCESS_MAX));
+  let best = Infinity, bestSt = -1;
+  const check = (st) => { const e = egress.get(st); if (e !== undefined && S[st] + e < best) { best = S[st] + e; bestSt = st; } };
+  for (const st of egress.keys()) check(st);
 
   const c = w.c;
-  // erste Verbindung >= t0 (binäre Suche)
   let lo = 0, hi = w.n;
   while (lo < hi) { const m = (lo + hi) >> 1; if (c[m * 5 + 2] < t0) lo = m + 1; else hi = m; }
   for (let i = lo; i < w.n; i++) {
     const dep = c[i * 5 + 2];
-    if (dep > S[to]) break;
+    if (dep > best) break;
     const a = c[i * 5], b = c[i * 5 + 1], arr = c[i * 5 + 3], trip = c[i * 5 + 4];
     if (T[trip] === -1) {
-      const need = a === from && !J[a] ? 0 : MIN_CHANGE;
-      const ready = J[a] && J[a].walk ? S[a] : S[a] + need;
+      const ready = J[a] === null || (J[a] && J[a].walk) ? S[a] : S[a] + MIN_CHANGE;
       if (ready > dep) continue;
       T[trip] = i;
     }
     if (arr < S[b]) {
-      S[b] = arr; J[b] = { enter: T[trip], exit: i };
+      S[b] = arr; J[b] = { enter: T[trip], exit: i }; check(b);
       for (const [o, dur] of fp[b]) {
-        if (arr + dur < S[o]) { S[o] = arr + dur; J[o] = { walk: true, from: b, dur, at: arr }; }
+        if (arr + dur < S[o]) { S[o] = arr + dur; J[o] = { walk: true, from: b, dur, at: arr }; check(o); }
       }
     }
   }
-  if (S[to] === Infinity) return null;
+  if (bestSt < 0) return null;
 
-  const legs = []; let cur = to; let guard = 0;
-  while (cur !== from && guard++ < 50) {
-    const j = J[cur]; if (!j) return null;
+  const legs = []; let cur = bestSt; let guard = 0;
+  while (guard++ < 60) {
+    const j = J[cur];
+    if (j === null || j === undefined) break; // Start-Haltestelle erreicht
     if (j.walk) {
-      const startT = j.at !== undefined ? j.at : t0;
-      legs.unshift({ walk: true, from: j.from, to: cur, dep: startT, arr: startT + j.dur });
+      legs.unshift({ walk: true, from: j.from, to: cur, dep: j.at, arr: j.at + j.dur });
+      if (j.from === -1) break;
       cur = j.from;
     } else {
       const e = j.enter, x = j.exit;
@@ -75,14 +99,19 @@ function scan(w, from, to, t0) {
       cur = c[e * 5];
     }
   }
-  // Fußwege am Anfang an die erste Abfahrt schieben
+  const eg = egress.get(bestSt);
+  if (dest.station === undefined) legs.push({ walk: true, from: bestSt, to: -2, dep: S[bestSt], arr: S[bestSt] + eg });
+  // Fußweg am Anfang an die erste Abfahrt schieben
   if (legs.length > 1 && legs[0].walk) {
     const d = legs[0].arr - legs[0].dep; legs[0].arr = legs[1].dep - 60; legs[0].dep = legs[0].arr - d;
   }
   return legs;
 }
 
-/** Bis zu `count` Verbindungen ab Zeitpunkt. */
+/**
+ * Bis zu `count` Verbindungen ab Zeitpunkt.
+ * from/to: { station: idx } oder { lat, lon }
+ */
 export async function findJourneys(from, to, base, t0, count = 5) {
   const w = await getWindow(base);
   if (w.missing) return { missing: true, list: [] };
@@ -90,17 +119,23 @@ export async function findJourneys(from, to, base, t0, count = 5) {
   for (let k = 0; k < count * 2 && list.length < count; k++) {
     const legs = scan(w, from, to, t);
     if (!legs || !legs.length) break;
-    const firstRide = legs.find((l) => !l.walk);
+    const rides = legs.filter((l) => !l.walk);
+    if (!rides.length) break; // nur Fußweg
     const dep = legs[0].dep, arr = legs[legs.length - 1].arr;
     const sig = legs.map((l) => (l.walk ? 'w' : l.trip)).join('-');
     if (!seen.has(sig)) {
       seen.add(sig);
-      // spätere, gleich schnelle Verbindung ersetzt frühere mit gleicher Ankunft
       const prev = list[list.length - 1];
       if (prev && prev.arr === arr) list.pop();
-      list.push({ legs, dep, arr, changes: legs.filter((l) => !l.walk).length - 1, w });
+      list.push({ legs, dep, arr, changes: rides.length - 1, w });
     }
-    t = (firstRide ? firstRide.dep : dep) + 60;
+    // nächste Suche: knapp nach der ersten Abfahrt (Fußweg zum Einstieg eingerechnet)
+    t = rides[0].dep - (legs[0].walk ? legs[0].arr - legs[0].dep : 0) + 60;
   }
   return { missing: false, list, w };
+}
+
+/** Direkter Fußweg in Sekunden (für kurze Strecken) */
+export function walkTime(a, b) {
+  return Math.round(distance(a.lat, a.lon, b.lat, b.lon) / WALK_SPEED);
 }

@@ -1,8 +1,9 @@
 import { D, initData, searchStations, nearbyStations, departures, getWindow, tripStops, midnight, secOfDay, dataStatus } from './data.js';
-import { findJourneys } from './router.js';
+import { findJourneys, stationsAround } from './router.js';
+import { searchAddresses, isPlaceKey, parsePlaceKey } from './places.js';
 import { refreshRealtime, delayFor, isCancelled, rtState } from './realtime.js';
 import { settings, favs, setSetting, resetSettings, applySettings, toggleFav, pushRecent, saveFavs, ACCENTS, contrastText } from './settings.js';
-import { parseDateKey } from './gtfs-build.js';
+import { parseDateKey, dateKey } from './gtfs-build.js';
 
 applySettings();
 
@@ -52,6 +53,7 @@ const I = {
   clock: '<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5"/><path d="M12 7.5V12l3 2"/></svg>',
   warn: '<svg viewBox="0 0 24 24"><path d="M12 4 2.8 19.5h18.4L12 4Z"/><path d="M12 10v4.5M12 17.2v.1"/></svg>',
   route: '<svg viewBox="0 0 24 24"><circle cx="6" cy="6" r="2.5"/><circle cx="18" cy="18" r="2.5"/><path d="M8.5 6H15a3 3 0 0 1 0 6H9a3 3 0 0 0 0 6h6.5"/></svg>',
+  home: '<svg viewBox="0 0 24 24"><path d="M4 11 12 4l8 7M6 9.5V20h12V9.5M10 20v-5h4v5"/></svg>',
   trash: '<svg viewBox="0 0 24 24"><path d="M5 7h14M10 7V5h4v2M7 7l1 13h8l1-13"/></svg>',
 };
 
@@ -90,13 +92,17 @@ async function geoGranted() {
 }
 
 // ============ Sheet (Haltestellen-Auswahl) ============
-function openPicker(title) {
+/**
+ * Auswahl-Sheet für Haltestellen und Adressen.
+ * Ergebnis: { key, name, station? } – key ist Stations-Schlüssel, "@lat,lon|Name" oder "@here"; null bei Abbruch.
+ */
+function openPicker(title, { here = false } = {}) {
   return new Promise((resolve) => {
     const root = $('#sheet-root');
     root.innerHTML = `<div class="sheet-bg"></div>
       <div class="sheet card"><div class="grab"></div>
         <div class="top"><h1 class="sm">${esc(title)}</h1><button class="icon-btn" data-close aria-label="Schließen"><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6 6 18"/></svg></button></div>
-        <label class="search card">${I.search}<input type="search" placeholder="Haltestelle suchen" autocomplete="off" enterkeyhint="search"></label>
+        <label class="search card">${I.search}<input type="search" placeholder="Haltestelle oder Adresse" autocomplete="off" enterkeyhint="search"></label>
         <div class="body"></div></div>`;
     const input = $('input', root), body = $('.body', root);
     const close = (val) => {
@@ -106,16 +112,40 @@ function openPicker(title) {
     };
     $('.sheet-bg', root).onclick = () => close(null);
     $('[data-close]', root).onclick = () => close(null);
-    const pick = (i) => { haptic(); pushRecent(D.stations[i].key); close(D.stations[i]); };
-    body.onclick = (e) => { const it = e.target.closest('[data-st]'); if (it) pick(+it.dataset.st); };
+    let addr = [];
+    body.onclick = (e) => {
+      const st = e.target.closest('[data-st]');
+      if (st) { const s = D.stations[+st.dataset.st]; haptic(); pushRecent(s.key); return close({ key: s.key, name: s.name, station: s }); }
+      const pl = e.target.closest('[data-place]');
+      if (pl) { const p = addr[+pl.dataset.place]; haptic(); pushRecentPlace(p.key); return close({ key: p.key, name: p.name }); }
+      const rp = e.target.closest('[data-recentplace]');
+      if (rp) { const k = rp.dataset.recentplace; haptic(); return close({ key: k, name: parsePlaceKey(k).name }); }
+      if (e.target.closest('[data-here]')) { haptic(); return close({ key: '@here', name: 'Mein Standort' }); }
+    };
+    let ctl = null, timer = null;
     const renderBody = () => {
       const q = input.value.trim();
       if (q) {
-        const res = searchStations(q);
-        body.innerHTML = res.length ? `<div class="card list">${res.map((s) => stationItem(s)).join('')}</div>` : `<div class="empty"><b>Nichts gefunden</b>Versuch es mit dem Ortsnamen, z. B. „Dornbirn“.</div>`;
+        const res = searchStations(q, 12);
+        body.innerHTML = (res.length ? `<div class="section-h"><h2>Haltestellen</h2></div><div class="card list">${res.map((s) => stationItem(s)).join('')}</div>` : '') +
+          `<div data-addr>${q.length >= 3 ? '<div class="section-h"><h2>Adressen &amp; Orte</h2></div><div class="card list"><div class="skeleton"></div></div>' : (res.length ? '' : '<div class="empty"><b>Nichts gefunden</b>Tippe einen Ort, eine Haltestelle oder eine Adresse.</div>')}</div>`;
+        clearTimeout(timer); ctl?.abort();
+        if (q.length < 3) return;
+        timer = setTimeout(async () => {
+          ctl = new AbortController();
+          try {
+            addr = await searchAddresses(q, ctl.signal);
+            const box = $('[data-addr]', body); if (!box || input.value.trim() !== q) return;
+            box.innerHTML = addr.length ? `<div class="section-h"><h2>Adressen &amp; Orte</h2></div><div class="card list">${addr.map((p, i) => `<div class="item pressable" data-place="${i}"><span class="ico">${p.kind === 'addr' ? I.home : I.loc}</span><div class="grow"><div class="title">${esc(p.name)}</div>${p.sub ? `<div class="meta">${esc(p.sub)}</div>` : ''}</div>${I.chev}</div>`).join('')}</div><div class="hint">Adresssuche: Photon · © OpenStreetMap-Mitwirkende</div>`
+              : (res.length ? '' : '<div class="empty"><b>Nichts gefunden</b>Prüfe die Schreibweise oder ergänze den Ort, z. B. „Hauptstraße 5 Mäder“.</div>');
+          } catch (err) {
+            if (err.name === 'AbortError') return;
+            const box = $('[data-addr]', body); if (box) box.innerHTML = '<div class="hint">Adresssuche gerade nicht erreichbar (offline?)</div>';
+          }
+        }, 350);
         return;
       }
-      body.innerHTML = quickLists();
+      body.innerHTML = (here ? `<div class="card list"><div class="item pressable" data-here><span class="ico">${I.loc}</span><div class="grow"><div class="title">Mein Standort</div><div class="meta">Aktuelle Position verwenden</div></div></div></div>` : '') + quickLists();
       $('[data-locate]', body)?.addEventListener('click', async () => {
         try { await locate(); renderBody(); } catch { toast('Standort nicht verfügbar'); }
       });
@@ -124,6 +154,10 @@ function openPicker(title) {
     renderBody();
     setTimeout(() => input.focus(), 350);
   });
+}
+function pushRecentPlace(key) {
+  favs.recentPlaces = [key, ...(favs.recentPlaces || []).filter((k) => k !== key)].slice(0, 5);
+  saveFavs();
 }
 function stationItem(s, extra = '') {
   return `<div class="item pressable" data-st="${s.i}"><span class="ico">${I.stop}</span><div class="grow"><div class="title">${esc(s.name)}</div>${extra ? `<div class="meta">${extra}</div>` : ''}</div>${I.chev}</div>`;
@@ -139,7 +173,10 @@ function quickLists() {
     html += `<div class="card list"><div class="item pressable" data-locate><span class="ico">${I.loc}</span><div class="grow"><div class="title">Haltestellen in der Nähe</div><div class="meta">Standort verwenden</div></div></div></div>`;
   }
   const rec = favs.recent.map((k) => D.byKey.get(k)).filter((s) => s && !favs.stations.includes(s.key));
-  if (rec.length) html += `<div class="section-h"><h2>Zuletzt</h2></div><div class="card list">${rec.map((s) => stationItem(s)).join('')}</div>`;
+  const recP = (favs.recentPlaces || []).map((k) => [k, parsePlaceKey(k)]).filter(([, p]) => p);
+  if (rec.length || recP.length) html += `<div class="section-h"><h2>Zuletzt</h2></div><div class="card list">${
+    recP.map(([k, p]) => `<div class="item pressable" data-recentplace="${esc(k)}"><span class="ico">${I.home}</span><div class="grow"><div class="title">${esc(p.name)}</div><div class="meta">Adresse</div></div>${I.chev}</div>`).join('') +
+    rec.map((s) => stationItem(s)).join('')}</div>`;
   return html;
 }
 const fmtDist = (d) => (d < 1000 ? `${Math.round(d / 10) * 10} m` : `${(d / 1000).toFixed(1).replace('.', ',')} km`);
@@ -160,7 +197,7 @@ async function viewHome() {
   const favSt = favs.stations.map((k) => D.byKey.get(k)).filter(Boolean);
   view.innerHTML = `
     <div class="top"><div style="flex:1"><div class="sub">${esc(date)}</div><h1>Abfahrten</h1></div></div>
-    <button class="search card pressable" data-search style="width:100%;text-align:left">${I.search}<span>Haltestelle suchen</span></button>
+    <button class="search card pressable" data-search style="width:100%;text-align:left">${I.search}<span>Haltestelle oder Adresse</span></button>
     ${dataBanner()}
     ${favs.routes.length ? `<div class="section-h"><h2>Meine Wege</h2></div><div class="chips">${favs.routes.map((r, i) => `<a class="chip card" href="#/route?from=${encodeURIComponent(r.from)}&to=${encodeURIComponent(r.to)}">${I.route}${esc(short(r.from))} → ${esc(short(r.to))}</a>`).join('')}</div>` : ''}
     ${favs.lines.length ? `<div class="section-h"><h2>Meine Linien</h2></div><div class="chips">${favs.lines.map((id) => { const r = D.routes.find((x) => x.id === id); return r ? `<a class="chip card" href="#/line/${encodeURIComponent(id)}">${lineBadge(r, 'sm')}${esc(r.long || '')}</a>` : ''; }).join('')}</div>` : ''}
@@ -170,7 +207,11 @@ async function viewHome() {
     <div class="section-h"><h2>In der Nähe</h2><button data-locate>${geo.pos ? 'Aktualisieren' : ''}</button></div>
     <div data-near class="card list">${geo.pos ? '<div class="skeleton"></div>' : `<div class="item pressable" data-locate><span class="ico">${I.loc}</span><div class="grow"><div class="title">Standort verwenden</div><div class="meta">Zeigt Haltestellen rund um dich</div></div></div>`}</div>
   `;
-  $('[data-search]').onclick = async () => { const s = await openPicker('Haltestelle'); if (s) location.hash = `#/station/${s.i}`; };
+  $('[data-search]').onclick = async () => {
+    const r = await openPicker('Suchen');
+    if (!r) return;
+    location.hash = r.station ? `#/station/${r.station.i}` : `#/near/${encodeURIComponent(r.key)}`;
+  };
   $$('[data-locate]').forEach((b) => (b.onclick = async () => {
     $('[data-near]').innerHTML = '<div class="skeleton"></div>';
     try { await locate(); fillNear(); } catch { $('[data-near]').innerHTML = `<div class="empty"><b>Standort nicht verfügbar</b>Erlaube den Zugriff in den iOS-Einstellungen unter Safari › Standort.</div>`; }
@@ -203,7 +244,27 @@ async function viewHome() {
   fillFavs(); every(20000, fillFavs);
   if (geo.pos) fillNear(); else if (await geoGranted()) { try { await locate(); fillNear(); } catch {} }
 }
-const short = (key) => (D.byKey.get(key)?.name || key);
+const short = (key) => (endpoint(key)?.name || key);
+
+// ============ Ansicht: Haltestellen rund um eine Adresse ============
+async function viewNear(key) {
+  const p = parsePlaceKey(key); if (!p || p.here) return viewNotFound();
+  view.innerHTML = `
+    <div class="top"><button class="icon-btn card" data-back aria-label="Zurück">${I.back}</button><div style="flex:1;min-width:0"><div class="sub">Haltestellen in der Nähe von</div><h1 class="sm" style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${esc(p.name)}</h1></div></div>
+    <div style="display:flex;gap:10px"><a class="btn ghost" style="flex:1" href="#/route?to=${encodeURIComponent(key)}">${I.route}Hierher</a><a class="btn ghost" style="flex:1" href="#/route?from=${encodeURIComponent(key)}">${I.route}Von hier</a></div>
+    <div class="card list" data-near><div class="skeleton"></div><div class="skeleton"></div></div>`;
+  $('[data-back]').onclick = () => (history.length > 1 ? history.back() : (location.hash = '#/'));
+  const box = $('[data-near]');
+  box.onclick = (e) => { const it = e.target.closest('[data-st]'); if (it) location.hash = `#/station/${it.dataset.st}`; };
+  const near = stationsAround(p.lat, p.lon, 1500).slice(0, 8);
+  if (!near.length) { box.innerHTML = '<div class="empty"><b>Keine Haltestelle im Umkreis von 1,5 km</b></div>'; return; }
+  const rows = await Promise.all(near.map(async ([i, sec, m]) => {
+    const { list } = await departures(i, { limit: 3 });
+    const nx = list.map((x) => `${esc(x.route.short)} ${hm(x.dep)}`).join(' · ');
+    return stationItem(D.stations[i], `${fmtDist(m)} · ${Math.max(1, Math.round(sec / 60))} min zu Fuß${nx ? ' · ' + nx : ''}`);
+  }));
+  box.innerHTML = rows.join('');
+}
 
 // ============ Ansicht: Haltestelle ============
 async function viewStation(idx) {
@@ -340,7 +401,7 @@ const routeState = { from: null, to: null, when: null, open: -1 };
 async function viewRoute(params) {
   if (params.get('from')) routeState.from = params.get('from');
   if (params.get('to')) routeState.to = params.get('to');
-  const A = D.byKey.get(routeState.from), B = D.byKey.get(routeState.to);
+  const A = endpoint(routeState.from), B = endpoint(routeState.to);
   const isFav = () => favs.routes.some((r) => r.from === routeState.from && r.to === routeState.to);
   const whenTxt = routeState.when ? routeState.when.toLocaleString('de-AT', { weekday: 'short', day: 'numeric', month: 'numeric', hour: '2-digit', minute: '2-digit' }) : 'Jetzt';
   view.innerHTML = `
@@ -358,7 +419,7 @@ async function viewRoute(params) {
     </div>
     <div data-res></div>`;
   $$('[data-pick]').forEach((el) => (el.onclick = async () => {
-    const s = await openPicker(el.dataset.pick === 'from' ? 'Von' : 'Nach');
+    const s = await openPicker(el.dataset.pick === 'from' ? 'Von' : 'Nach', { here: true });
     if (s) { routeState[el.dataset.pick] = s.key; routeState.open = -1; history.replaceState(null, '', `#/route?from=${encodeURIComponent(routeState.from || '')}&to=${encodeURIComponent(routeState.to || '')}`); viewRoute(new URLSearchParams()); }
   }));
   $('[data-swap]').onclick = () => { haptic(); [routeState.from, routeState.to] = [routeState.to, routeState.from]; history.replaceState(null, '', `#/route?from=${encodeURIComponent(routeState.from || '')}&to=${encodeURIComponent(routeState.to || '')}`); viewRoute(new URLSearchParams()); };
@@ -376,28 +437,51 @@ async function viewRoute(params) {
     res.innerHTML = favs.routes.length ? `<div class="section-h"><h2>Meine Wege</h2></div><div class="card list">${favs.routes.map((r) => `<a class="item pressable" href="#/route?from=${encodeURIComponent(r.from)}&to=${encodeURIComponent(r.to)}"><span class="ico">${I.route}</span><div class="grow"><div class="title">${esc(short(r.from))}</div><div class="meta">→ ${esc(short(r.to))}</div></div>${I.chev}</a>`).join('')}</div>` : `<div class="card empty"><b>Wohin soll’s gehen?</b>Wähle Start und Ziel. Häufige Wege kannst du mit dem Stern speichern.</div>`;
     return;
   }
-  if (A.i === B.i) { res.innerHTML = '<div class="card empty"><b>Start und Ziel sind gleich</b></div>'; return; }
+  if (routeState.from === routeState.to) { res.innerHTML = '<div class="card empty"><b>Start und Ziel sind gleich</b></div>'; return; }
   res.innerHTML = '<div class="card list"><div class="skeleton"></div><div class="skeleton"></div><div class="skeleton"></div></div>';
+  let fromSpec, toSpec;
+  try { fromSpec = await A.spec(); toSpec = await B.spec(); } catch {
+    res.innerHTML = '<div class="card empty"><b>Standort nicht verfügbar</b>Erlaube den Standortzugriff oder wähle eine Haltestelle bzw. Adresse.</div>'; return;
+  }
   const when = routeState.when || new Date();
   const base = midnight(when);
   await refreshRealtime();
-  const out = await findJourneys(A.i, B.i, base, secOfDay(when), 5);
+  const out = await findJourneys(fromSpec, toSpec, base, secOfDay(when), 5);
+  const st = dataStatus();
   if (out.missing) { res.innerHTML = '<div class="card empty"><b>Keine Fahrplandaten für diesen Tag</b></div>'; return; }
-  if (!out.list.length) { res.innerHTML = '<div class="card empty"><b>Keine Verbindung gefunden</b>Versuch eine spätere Zeit oder eine Haltestelle in der Nähe.</div>'; return; }
-  res.innerHTML = out.list.map((j, k) => journeyCard(j, k, base)).join('') + '<div class="hint">Umstiegszeit mind. 2 min · Fußwege bis 400 m</div>';
+  if (!out.list.length) {
+    res.innerHTML = st.notYet && dateKey(when) < st.feedStart
+      ? `<div class="card empty"><b>Fahrplan gilt erst ab ${fmtKey(st.feedStart)}</b>Wähle unter „Zeit wählen“ ein Datum ab dann.</div>`
+      : '<div class="card empty"><b>Keine Verbindung gefunden</b>Versuch eine spätere Zeit oder eine Haltestelle in der Nähe.</div>';
+    return;
+  }
+  const names = { [-1]: A.name, [-2]: B.name, today: dateKey(base) === dateKey(new Date()) };
+  res.innerHTML = out.list.map((j, k) => journeyCard(j, k, names)).join('') + '<div class="hint">Umstiegszeit mind. 2 min · Fußwege zu Adressen bis 1,2 km</div>';
   res.onclick = (e) => {
     const c = e.target.closest('.journey'); if (!c || e.target.closest('a')) return;
     haptic(); const k = +c.dataset.k; routeState.open = routeState.open === k ? -1 : k;
     $$('.journey', res).forEach((x) => x.classList.toggle('open', +x.dataset.k === routeState.open));
   };
 }
-function journeyCard(j, k, base) {
+/** Start/Ziel aus Schlüssel: Haltestelle, Adresse oder „Mein Standort“ */
+function endpoint(key) {
+  if (!key) return null;
+  if (isPlaceKey(key)) {
+    const p = parsePlaceKey(key); if (!p) return null;
+    if (p.here) return { name: p.name, place: true, spec: async () => { const g = await locate(); return { lat: g.lat, lon: g.lon }; } };
+    return { name: p.name, place: true, spec: async () => ({ lat: p.lat, lon: p.lon }) };
+  }
+  const s = D.byKey.get(key); if (!s) return null;
+  return { name: s.name, spec: async () => ({ station: s.i }) };
+}
+function journeyCard(j, k, names) {
+  const nm = (i) => (i < 0 ? names[i] : D.stations[i].name);
   const w = j.w; const dayTag = (s) => (s >= 86400 ? ' <small>+1</small>' : '');
   const rides = j.legs.filter((l) => !l.walk);
   const firstDl = rides[0] ? delayFor(w.trips[rides[0].trip], rides[0].from) : null;
   const summary = j.legs.map((l) => l.walk ? `${I.walk}${Math.round((l.arr - l.dep) / 60)}'` : lineBadge(D.routes[w.trips[l.trip].r], 'sm')).join(I.chev);
   const detail = j.legs.map((l, i) => {
-    if (l.walk) return `<div class="leg walk"><div class="t">${hm(l.dep)}</div><div class="rail"><i style="border-color:var(--muted)"></i></div><div class="info"><div class="s">${esc(D.stations[l.from].name)}</div><div class="m">${I.walk} ${Math.max(1, Math.round((l.arr - l.dep) / 60))} min Fußweg</div></div></div>`;
+    if (l.walk) return `<div class="leg walk"><div class="t">${hm(l.dep)}</div><div class="rail"><i style="border-color:var(--muted)"></i></div><div class="info"><div class="s">${esc(nm(l.from))}</div><div class="m">${I.walk} ${Math.max(1, Math.round((l.arr - l.dep) / 60))} min Fußweg${l.to >= 0 && i === 0 ? ' zu ' + esc(nm(l.to)) : ''}</div></div></div>`;
     const t = w.trips[l.trip], r = D.routes[t.r];
     const dl = delayFor(t, l.from);
     const n = tripStops(w, l.trip); const a = n.findIndex((s) => s.station === l.from), b = n.findIndex((s) => s.station === l.to);
@@ -410,8 +494,8 @@ function journeyCard(j, k, base) {
   return `<div class="card journey pressable ${routeState.open === k ? 'open' : ''}" data-k="${k}">
     <div class="row1"><div class="times num">${hm(j.dep)} – ${hm(j.arr)}${dayTag(j.arr)}</div><div class="dur">${durTxt(j.arr - j.dep)}</div></div>
     <div class="legs">${summary}<span style="margin-left:auto">${j.changes <= 0 ? 'direkt' : j.changes + ' Umstieg' + (j.changes > 1 ? 'e' : '')}</span></div>
-    ${firstDl !== null ? `<div class="legs">${'<span class="live"></span>'}Abfahrt ${relTxt(j.dep + (firstDl || 0))} ${delayBadge(firstDl)}</div>` : `<div class="legs">Abfahrt ${relTxt(j.dep)}</div>`}
-    <div class="detail">${detail}<div class="leg last"><div class="t">${hm(last.arr)}</div><div class="rail"><i style="background:var(--accent);border-color:var(--accent)"></i></div><div class="info"><div class="s">${esc(D.stations[last.to].name)}</div></div></div></div>
+    ${!names.today ? '' : firstDl !== null ? `<div class="legs"><span class="live"></span>Abfahrt ${relTxt(j.dep + (firstDl || 0))} ${delayBadge(firstDl)}</div>` : `<div class="legs">Abfahrt ${relTxt(j.dep)}</div>`}
+    <div class="detail">${detail}<div class="leg last"><div class="t">${hm(last.arr)}</div><div class="rail"><i style="background:var(--accent);border-color:var(--accent)"></i></div><div class="info"><div class="s">${esc(nm(last.to))}</div></div></div></div>
   </div>`;
 }
 
@@ -516,6 +600,7 @@ async function route() {
       case 'station': await viewStation(+parts[1]); break;
       case 'trip': await viewTrip(parts[1], +parts[2], parts[3] !== undefined ? +parts[3] : undefined); break;
       case 'line': await viewLine(decodeURIComponent(parts[1])); break;
+      case 'near': await viewNear(decodeURIComponent(parts.slice(1).join('/'))); break;
       case 'route': await viewRoute(params); break;
       case 'settings': viewSettings(); break;
       default: viewNotFound();
@@ -543,5 +628,13 @@ $('.tabbar').addEventListener('click', (e) => {
     return;
   }
   route();
-  if ('serviceWorker' in navigator && location.protocol !== 'file:') navigator.serviceWorker.register('sw.js').catch(() => {});
+  if ('serviceWorker' in navigator && location.protocol !== 'file:') {
+    // Neue Version installiert → einmal neu laden, damit sie sofort aktiv ist
+    const hadController = !!navigator.serviceWorker.controller;
+    let reloaded = false;
+    navigator.serviceWorker.addEventListener('controllerchange', () => {
+      if (hadController && !reloaded) { reloaded = true; location.reload(); }
+    });
+    navigator.serviceWorker.register('sw.js').catch(() => {});
+  }
 })();
