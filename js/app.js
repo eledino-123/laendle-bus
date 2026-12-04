@@ -2,7 +2,7 @@ import { D, initData, searchStations, nearbyStations, departures, getWindow, tri
 import { findJourneys, stationsAround } from './router.js';
 import { searchAddresses, isPlaceKey, parsePlaceKey } from './places.js';
 import { refreshRealtime, delayFor, isCancelled, rtState } from './realtime.js';
-import { settings, favs, setSetting, resetSettings, applySettings, toggleFav, pushRecent, saveFavs, ACCENTS, contrastText } from './settings.js';
+import { settings, favs, setSetting, setSettings, resetSettings, applySettings, toggleFav, pushRecent, saveFavs, ACCENTS, BACKGROUNDS, PRESETS, contrastText } from './settings.js';
 import { parseDateKey, dateKey } from './gtfs-build.js';
 
 applySettings();
@@ -42,6 +42,9 @@ function delayBadge(d) {
   return `<span class="delay ${m >= 5 ? 'very' : 'late'}">+${m}</span>`;
 }
 function lineVars(route) {
+  // Personalisierung: Linienfarben original, in Akzentfarbe oder schlicht einfarbig
+  if (settings.lineColors === 'accent') return '';
+  if (settings.lineColors === 'mono') return '--lc:var(--text);--lt:var(--bg)';
   if (!route || !route.color) return '';
   return `--lc:${route.color};--lt:${route.text && route.text !== '#' ? route.text : contrastText(route.color)}`;
 }
@@ -71,7 +74,21 @@ function toast(msg) {
   const t = $('#toast'); t.textContent = msg; t.classList.add('show');
   clearTimeout(toast._t); toast._t = setTimeout(() => t.classList.remove('show'), 1800);
 }
-function haptic() { navigator.vibrate?.(8); }
+function haptic() { if (settings.haptics) navigator.vibrate?.(8); }
+/** Tageszeit-Gruß für die Startseite */
+function greetingText() {
+  const h = new Date().getHours();
+  const g = h < 5 ? 'Gute Nacht' : h < 11 ? 'Guten Morgen' : h < 14 ? 'Mahlzeit' : h < 18 ? 'Hallo' : h < 22 ? 'Guten Abend' : 'Gute Nacht';
+  return settings.name ? `${g}, ${settings.name}` : g;
+}
+/** Gleitende Markierung in der Tab-Leiste auf den aktiven Tab setzen */
+function moveTabIndicator() {
+  const on = $('.tabbar a.on'), ind = $('.tab-ind');
+  if (!ind) return;
+  if (!on) { ind.style.width = '0'; return; }
+  ind.style.left = on.offsetLeft + 'px'; ind.style.width = on.offsetWidth + 'px';
+}
+addEventListener('resize', () => moveTabIndicator());
 
 // Segment-Schalter mit gleitender Pille
 function seg(name, options, value) {
@@ -484,7 +501,7 @@ async function viewRoute(params) {
   const isFav = () => favs.routes.some((r) => r.from === routeState.from && r.to === routeState.to);
   const whenTxt = routeState.when ? routeState.when.toLocaleString('de-AT', { weekday: 'short', day: 'numeric', month: 'numeric', hour: '2-digit', minute: '2-digit' }) : 'Jetzt';
   view.innerHTML = `
-    <div class="top"><h1 style="flex:1">Route</h1>${A && B ? `<button class="icon-btn card ${isFav() ? 'on' : ''}" data-star aria-label="Weg merken">${I.star}</button>` : ''}</div>
+    <div class="top"><div style="flex:1">${settings.greeting ? `<div class="sub greet">${esc(greetingText())}</div>` : ''}<h1>Route</h1></div>${A && B ?`<button class="icon-btn card ${isFav() ? 'on' : ''}" data-star aria-label="Weg merken">${I.star}</button>` : ''}</div>
     <div class="card route-box">
       <div class="item" data-pick="from"><span class="dot"></span><div class="grow"><div class="meta">Von</div><div class="title ${A ? '' : 'placeholder'}">${A ? esc(A.name) : 'Start wählen'}</div></div></div>
       <div class="item" data-pick="to"><span class="dot end"></span><div class="grow"><div class="meta">Nach</div><div class="title ${B ? '' : 'placeholder'}">${B ? esc(B.name) : 'Ziel wählen'}</div></div></div>
@@ -626,8 +643,19 @@ function journeyCard(j, k, names) {
     })()}
     <div class="row1"><div class="times num">${j.dayOff > 0 ? `<span class="day-chip">${esc(dayWord(j.dayOff))}</span>` : ''}${hm(j.dep)} – ${hm(j.arr)}${dayTag(j.arr)}</div><div class="dur">${durTxt(j.arr - j.dep)}</div></div>
     <div class="legs">${summary}<span style="margin-left:auto">${j.changes <= 0 ? 'direkt' : j.changes + ' Umstieg' + (j.changes > 1 ? 'e' : '')}</span></div>
+    ${settings.journeyBar ? journeyBar(j) : ''}
     <div class="legs">${names.today ? (firstDl !== null ? `<span class="live"></span>` : '') + `${hm(r0 ? r0.dep : j.dep)} ${relTxtShort(abs(r0 ? r0.dep : j.dep) + (firstDl || 0))} ` : ''}${where} ${delayBadge(firstDl)}</div>
   </a>`;
+}
+/** Zeitstrahl: Fahrten in Linienfarbe, Fußwege gepunktet, Wartezeit als Lücke */
+function journeyBar(j) {
+  const total = Math.max(60, j.arr - j.dep);
+  const pct = (s) => Math.max(0, Math.min(100, ((s - j.dep) / total) * 100));
+  return `<div class="jbar" aria-hidden="true">${j.legs.map((l) => {
+    const left = pct(l.dep), width = Math.max(1.5, pct(l.arr) - left);
+    if (l.walk) return `<span class="seg-walk" style="left:${left}%;width:${width}%"></span>`;
+    return `<span style="left:${left}%;width:${width}%;${lineVars(D.routes[j.w.trips[l.trip].r])}"></span>`;
+  }).join('')}</div>`;
 }
 function relTxtShort(sec) {
   const m = Math.round((sec - nowSec()) / 60);
@@ -735,88 +763,178 @@ function viewJourney(k) {
   $('[data-back]').onclick = () => (history.length > 1 ? history.back() : (location.hash = '#/route'));
 }
 
-// ============ Ansicht: Einstellungen ============
-function viewSettings() {
-  const st = dataStatus(); const rt = rtState();
-  const fsPct = Math.round(((settings.fontScale - 0.85) / 0.45) * 100);
-  const demoRoute = D.routes[0] || { short: '10', color: settings.accent };
-  view.innerHTML = `
-    <div class="top"><h1>Stil</h1></div>
-    <div class="section-h"><h2>Vorschau</h2></div>
-    <div class="card list preview">
-      <div class="item dep">${lineBadge(demoRoute)}<div class="grow"><div class="title">Dornbirn Bahnhof</div><div class="meta"><span class="live"></span>nächster Halt Schwarzach Zentrum</div></div><div class="when"><div class="big num">4<small>min</small></div><div class="plan num"><s>08:12</s> <span class="delay late">+2</span></div></div></div>
-      <div class="item dep">${lineBadge(D.routes[3] || demoRoute)}<div class="grow"><div class="title">Lustenau Millennium Park</div><div class="meta">nächster Halt Dornbirn Marktplatz</div></div><div class="when"><div class="big num">11<small>min</small></div><div class="plan num">08:21 <span class="delay ok">pünktlich</span></div></div></div>
-    </div>
+// ============ Bausteine für Einstellungsseiten ============
+const sw = (key, on) => `<button class="switch ${on ? 'on' : ''}" data-sw="${key}" role="switch" aria-checked="${on}"></button>`;
+const row = (title, meta, control, icon = '') => `<div class="srow">${icon ? `<span class="sicon">${icon}</span>` : ''}<div class="grow"><div class="stitle">${title}</div>${meta ? `<div class="meta">${meta}</div>` : ''}</div>${control || ''}</div>`;
+const slider = (key, min, max, step, val, unit) => `<div class="slider-row"><input class="range" type="range" min="${min}" max="${max}" step="${step}" value="${val}" data-range="${key}" data-unit="${unit}" style="--p:${Math.round(((val - min) / (max - min)) * 100)}%"><span class="slider-val" data-val="${key}">${unit === '%x' ? Math.round(val * 100) + ' %' : val + ' ' + unit}</span></div>`;
+const group = (title, body, note = '') => `<div class="sgroup"><div class="section-h"><h2>${title}</h2></div><div class="card sbody">${body}</div>${note ? `<div class="snote">${note}</div>` : ''}</div>`;
 
-    <div class="card set"><h3>Stil</h3>${seg('style', [['glass', 'Liquid Glass'], ['matte', 'Matt']], settings.style)}</div>
-    <div class="card set"><h3>Erscheinung</h3>${seg('theme', [['auto', 'Automatisch'], ['light', 'Hell'], ['dark', 'Dunkel']], settings.theme)}</div>
-    <div class="card set"><h3>Akzentfarbe</h3>
-      <div class="swatches">${ACCENTS.map(([n, c]) => `<button class="swatch ${settings.accent.toLowerCase() === c.toLowerCase() ? 'on' : ''}" style="--c:${c}" data-accent="${c}" aria-label="${n}"></button>`).join('')}
-        <label class="swatch custom ${ACCENTS.some(([, c]) => c.toLowerCase() === settings.accent.toLowerCase()) ? '' : 'on'}" style="--c:${settings.accent}" aria-label="Eigene Farbe"><input type="color" value="${settings.accent}" data-custom></label></div></div>
-    <div class="card set"><h3>Kartengröße</h3>${seg('cardSize', [['s', 'Klein'], ['m', 'Mittel'], ['l', 'Groß']], settings.cardSize)}</div>
-    <div class="card set"><h3>Dichte</h3>${seg('density', [['compact', 'Kompakt'], ['normal', 'Normal'], ['airy', 'Luftig']], settings.density)}</div>
-    <div class="card set"><h3>Schriftgröße <span data-fs>${Math.round(settings.fontScale * 100)} %</span></h3>
-      <input class="range" type="range" min="0.85" max="1.3" step="0.05" value="${settings.fontScale}" style="--p:${fsPct}%" data-font></div>
-    <div class="card set">
-      <div class="toggle-row"><div class="grow"><div>Countdown</div><div class="meta">„in 4 min“ statt Uhrzeit</div></div><button class="switch ${settings.countdown ? 'on' : ''}" data-sw="countdown" aria-label="Countdown"></button></div>
-      <div class="toggle-row"><div class="grow"><div>Animationen</div><div class="meta">Weiche Übergänge und Bewegungen</div></div><button class="switch ${settings.motion ? 'on' : ''}" data-sw="motion" aria-label="Animationen"></button></div>
-    </div>
-
-    <div class="section-h"><h2>Daten</h2></div>
-    <div class="card set">
-      <h3>Live-Verspätungen ${rt.configured ? (rt.ok ? '<span><span class="live"></span>aktiv</span>' : '<span>nicht erreichbar</span>') : '<span>aus</span>'}</h3>
-      ${D.demo ? `<div class="toggle-row"><div class="grow"><div>Simulierte Verspätungen</div><div class="meta">Nur im Demo-Modus</div></div><button class="switch ${settings.demoLive ? 'on' : ''}" data-sw="demoLive" aria-label="Simulierte Verspätungen"></button></div>` : ''}
-      <input class="field" type="url" inputmode="url" placeholder="GTFS-Realtime-URL (TripUpdates)" value="${esc(settings.rtUrl)}" data-rturl>
-      <p>Der Feed muss Browser-Zugriffe erlauben (CORS). ${rt.error ? 'Letzter Fehler: ' + esc(rt.error) : ''}</p>
-    </div>
-    <div class="card set">
-      <h3>Fahrplan</h3>
-      <p style="margin:0">${st.demo ? 'Demo-Daten (erfunden).' : `Fahrplan gültig ${fmtKey(st.feedStart || st.from)} – ${fmtKey(st.feedEnd || st.to)}${st.stale ? ' · <b style="color:var(--bad)">abgelaufen</b>' : ''}`}<br>
-      ${D.stations.length} Haltestellen · ${D.routes.length} Linien · Stand ${new Date(st.generated).toLocaleDateString('de-AT')}${st.demo ? '' : `<br>${esc(D.meta.source || '')}<br>Lizenz: <a href="https://data.mobilitaetsverbuende.at/" target="_blank" rel="noopener" style="color:var(--accent)">Datenlizenz Mobilitätsverbünde Österreich</a>. Daten für die App umgewandelt (verändert). Keine Gewähr für Richtigkeit.`}</p>
-    </div>
-    <div class="card list">
-      <button class="item pressable" data-news style="width:100%;text-align:left"><span class="ico">${NI.sparkle}</span><div class="grow"><div class="title">Was ist neu</div></div></button>
-      <button class="item pressable" data-clearfav style="width:100%;text-align:left"><span class="ico">${I.trash}</span><div class="grow"><div class="title">Favoriten löschen</div></div></button>
-      <button class="item pressable" data-reset style="width:100%;text-align:left"><span class="ico">${I.swap}</span><div class="grow"><div class="title">Stil zurücksetzen</div></div></button>
-    </div>
-    <div class="hint">Alle Einstellungen bleiben nur auf diesem Gerät.</div>`;
-
+/** Gemeinsame Klick-/Eingabe-Logik für Schalter, Segmente und Regler */
+function bindControls(rerender) {
   view.onclick = (e) => {
     const sb = e.target.closest('.seg button');
     if (sb) {
       const sg = sb.closest('.seg'); haptic();
       $$('button', sg).forEach((b) => b.classList.toggle('on', b === sb)); layoutSegs(sg);
-      setSetting(sg.dataset.seg, sb.dataset.v); requestAnimationFrame(() => layoutSegs());
+      setSetting(sg.dataset.seg, sb.dataset.v);
+      if (sg.dataset.rerender) rerender(); else requestAnimationFrame(() => layoutSegs());
       return;
     }
-    const sw = e.target.closest('[data-accent]');
-    if (sw) { haptic(); setSetting('accent', sw.dataset.accent); $$('.swatch').forEach((x) => x.classList.toggle('on', x === sw)); return; }
     const t = e.target.closest('[data-sw]');
-    if (t) { haptic(); const k = t.dataset.sw; setSetting(k, !settings[k]); t.classList.toggle('on', settings[k]); return; }
-    if (e.target.closest('[data-news]')) { showWhatsNew(true); return; }
-    if (e.target.closest('[data-reset]')) { resetSettings(); viewSettings(); toast('Stil zurückgesetzt'); return; }
-    if (e.target.closest('[data-clearfav]')) {
-      if (confirm('Alle Favoriten und Wege löschen?')) { favs.stations = []; favs.lines = []; favs.routes = []; favs.recent = []; saveFavs(); toast('Favoriten gelöscht'); }
-    }
+    if (t) { haptic(); const k = t.dataset.sw; setSetting(k, !settings[k]); t.classList.toggle('on', settings[k]); if (t.dataset.rerender) rerender(); return; }
+    return view._click?.(e);
   };
-  $('[data-custom]').oninput = (e) => {
-    setSetting('accent', e.target.value);
-    const c = $('.swatch.custom'); c.style.setProperty('--c', e.target.value);
-    $$('.swatch').forEach((x) => x.classList.toggle('on', x === c));
-  };
-  $('[data-font]').oninput = (e) => {
-    const v = +e.target.value; setSetting('fontScale', v);
-    e.target.style.setProperty('--p', Math.round(((v - 0.85) / 0.45) * 100) + '%');
-    $('[data-fs]').textContent = Math.round(v * 100) + ' %';
+  view.oninput = (e) => {
+    const r = e.target.closest('[data-range]'); if (!r) return;
+    const k = r.dataset.range, v = +r.value, unit = r.dataset.unit;
+    setSetting(k, v);
+    r.style.setProperty('--p', Math.round(((v - +r.min) / (+r.max - +r.min)) * 100) + '%');
+    const out = $(`[data-val="${k}"]`); if (out) out.textContent = unit === '%x' ? Math.round(v * 100) + ' %' : v + ' ' + unit;
     layoutSegs();
+  };
+}
+
+// ============ Ansicht: Personalisierung ============
+function viewPersonalize() {
+  const glass = settings.style === 'glass';
+  const demoRoute = D.routes.find((r) => r.color) || D.routes[0] || { short: '10' };
+  const demoRoute2 = D.routes.filter((r) => r.color)[3] || D.routes[3] || demoRoute;
+  const presetOn = (p) => Object.entries(p.set).every(([k, v]) => settings[k] === v);
+  const bgPrev = (id) => `bgprev-${id}`;
+  view.innerHTML = `
+    <div class="top"><div style="flex:1"><div class="sub">Mach die App zu deiner</div><h1>Personalisierung</h1></div></div>
+
+    <div class="pv-wrap"><div class="card list preview">
+      <div class="item dep">${lineBadge(demoRoute)}<div class="grow"><div class="title">Dornbirn Bahnhof</div><div class="meta"><span class="plat">Steig A</span>nächster Halt Schwarzach</div></div><div class="when"><div class="big num">4<small>min</small></div><div class="plan num"><s>08:12</s> <span class="delay late">+2</span></div></div></div>
+      <div class="item dep">${lineBadge(demoRoute2)}<div class="grow"><div class="title">Lustenau Millennium Park</div><div class="meta">nächster Halt Dornbirn Marktplatz</div></div><div class="when"><div class="big num">11<small>min</small></div><div class="plan num">08:21 <span class="delay ok">pünktlich</span></div></div></div>
+      ${settings.journeyBar ? `<div class="pv-bar"><div class="jbar"><span class="seg-walk" style="left:0;width:10%"></span><span style="left:12%;width:44%;${lineVars(demoRoute)}"></span><span style="left:60%;width:40%;${lineVars(demoRoute2)}"></span></div></div>` : ''}
+    </div></div>
+
+    ${group('Designs', `<div class="presets">${PRESETS.map((p) => `<button class="preset ${presetOn(p) ? 'on' : ''}" data-preset="${p.id}">
+        <span class="preset-art" data-pstyle="${p.set.style}" data-ptheme="${p.set.theme}" style="--pa:${p.set.accent}"><i class="pb ${bgPrev(p.set.bg)}"></i><i class="pc"></i><i class="pd"></i></span>
+        <span class="preset-name">${esc(p.name)}</span></button>`).join('')}</div>`, 'Ein Tipp setzt Stil, Farben, Form und Schrift auf einmal – danach kannst du alles einzeln anpassen.')}
+
+    ${group('Stil', `${seg('style', [['glass', 'Liquid Glass'], ['matte', 'Matt'], ['oled', 'OLED']], settings.style).replace('data-seg="style"', 'data-seg="style" data-rerender="1"')}
+      ${settings.style === 'oled' ? '<div class="snote" style="margin:10px 4px 0">OLED ist immer dunkel – echtes Schwarz spart Akku.</div>' : `<div style="height:12px"></div>${seg('theme', [['auto', 'Automatisch'], ['light', 'Hell'], ['dark', 'Dunkel']], settings.theme)}`}`)}
+
+    ${group('Akzentfarbe', `<div class="swatches">${ACCENTS.map(([n, c]) => `<button class="swatch ${settings.accent.toLowerCase() === c.toLowerCase() ? 'on' : ''}" style="--c:${c}" data-accent="${c}" aria-label="${n}" title="${n}"></button>`).join('')}
+        <label class="swatch custom ${ACCENTS.some(([, c]) => c.toLowerCase() === settings.accent.toLowerCase()) ? '' : 'on'}" style="--c:${settings.accent}" aria-label="Eigene Farbe"><input type="color" value="${settings.accent}" data-custom></label></div>`)}
+
+    ${glass ? group('Hintergrund', `<div class="bgs">${BACKGROUNDS.map(([id, n]) => `<button class="bgtile ${settings.bg === id ? 'on' : ''}" data-bgset="${id}"><span class="bgtile-art ${bgPrev(id)}"></span><span>${esc(n)}</span></button>`).join('')}</div>
+      ${row('Bewegter Hintergrund', 'Farbflächen schweben langsam', sw('bgMotion', settings.bgMotion))}`) : ''}
+
+    ${glass ? group('Glas', `${row('Unschärfe', 'Wie stark der Hintergrund verschwimmt', '')}${slider('blur', 0, 40, 2, settings.blur, 'px')}
+      ${row('Deckkraft', 'Wie milchig die Karten sind', '')}${slider('glass', 20, 95, 5, settings.glass, '%')}`) : ''}
+
+    ${group('Form', `${row('Eckenradius', '', '')}${slider('radius', 6, 34, 2, settings.radius, 'px')}
+      <div class="slabel">Kartengröße</div>${seg('cardSize', [['s', 'Klein'], ['m', 'Mittel'], ['l', 'Groß']], settings.cardSize)}
+      <div class="slabel">Abstände</div>${seg('density', [['compact', 'Kompakt'], ['normal', 'Normal'], ['airy', 'Luftig']], settings.density)}`)}
+
+    ${group('Schrift', `<div class="fonts">${[['system', 'System'], ['rounded', 'Rund'], ['serif', 'Serif'], ['mono', 'Mono']].map(([id, n]) => `<button class="fonttile ${settings.font === id ? 'on' : ''}" data-fontset="${id}"><span class="fonttile-aa" data-fprev="${id}">Aa</span><span>${n}</span></button>`).join('')}</div>
+      ${row('Schriftgröße', '', '')}${slider('fontScale', 0.85, 1.3, 0.05, settings.fontScale, '%x')}
+      ${row('Kräftige Überschriften', '', sw('boldTitles', settings.boldTitles))}`)}
+
+    ${group('Linienfarben', seg('lineColors', [['line', 'Original'], ['accent', 'Akzent'], ['mono', 'Schlicht']], settings.lineColors).replace('data-seg="lineColors"', 'data-seg="lineColors" data-rerender="1"'), '„Original“ nutzt die Farben der Verkehrsbetriebe, wo vorhanden.')}
+
+    ${group('Anzeige', `${row('Countdown', '„in 4 min“ statt Uhrzeit', sw('countdown', settings.countdown))}
+      ${row('Zeitstrahl bei Verbindungen', 'Farbiger Balken mit Fahrt- und Gehzeiten', `<button class="switch ${settings.journeyBar ? 'on' : ''}" data-sw="journeyBar" data-rerender="1"></button>`)}
+      ${row('Beschriftung in der Leiste', 'Sonst nur Symbole', `<button class="switch ${settings.tabLabels ? 'on' : ''}" data-sw="tabLabels" data-rerender="1"></button>`)}
+      ${row('Begrüßung', 'Auf der Startseite, je nach Tageszeit', `<button class="switch ${settings.greeting ? 'on' : ''}" data-sw="greeting" data-rerender="1"></button>`)}
+      ${settings.greeting ? `<input class="field" type="text" maxlength="24" placeholder="Dein Vorname (optional)" value="${esc(settings.name)}" data-name autocomplete="given-name">` : ''}`)}
+
+    ${group('Bewegung', seg('motionLevel', [['full', 'Verspielt'], ['subtle', 'Dezent'], ['off', 'Aus']], settings.motionLevel), 'Steuert Übergänge, Fenster und Animationen in der ganzen App.')}
+
+    <button class="btn ghost" data-reset style="margin-top:4px">Aussehen zurücksetzen</button>
+    <div class="hint">Alles bleibt nur auf diesem Gerät.</div>`;
+
+  bindControls(() => { view.classList.add('static'); viewPersonalize(); });
+  view._click = (e) => {
+    const p = e.target.closest('[data-preset]');
+    if (p) { haptic(); setSettings(PRESETS.find((x) => x.id === p.dataset.preset).set); view.classList.add('static'); viewPersonalize(); toast('Design übernommen'); return; }
+    const a = e.target.closest('[data-accent]');
+    if (a) { haptic(); setSetting('accent', a.dataset.accent); view.classList.add('static'); viewPersonalize(); return; }
+    const b = e.target.closest('[data-bgset]');
+    if (b) { haptic(); setSetting('bg', b.dataset.bgset); $$('.bgtile').forEach((x) => x.classList.toggle('on', x === b)); return; }
+    const f = e.target.closest('[data-fontset]');
+    if (f) { haptic(); setSetting('font', f.dataset.fontset); $$('.fonttile').forEach((x) => x.classList.toggle('on', x === f)); layoutSegs(); return; }
+    if (e.target.closest('[data-reset]')) { resetSettings(); view.classList.add('static'); viewPersonalize(); toast('Aussehen zurückgesetzt'); }
+  };
+  $('[data-custom]').oninput = (e) => { setSetting('accent', e.target.value); $('.swatch.custom').style.setProperty('--c', e.target.value); };
+  $('[data-custom]').onchange = () => { view.classList.add('static'); viewPersonalize(); };
+  const nm = $('[data-name]'); if (nm) nm.onchange = (e) => { setSetting('name', e.target.value.trim()); toast(settings.name ? `Hallo, ${settings.name}!` : 'Name entfernt'); };
+  requestAnimationFrame(() => { layoutSegs(); moveTabIndicator(); });
+}
+
+// ============ Ansicht: Einstellungen ============
+async function viewSettings() {
+  const st = dataStatus(); const rt = rtState();
+  const { CHANGELOG } = await import('./changelog.js');
+  const ver = CHANGELOG[0];
+  const nFav = favs.stations.length + favs.lines.length + favs.routes.length;
+  const nRecent = (favs.recent || []).length + (favs.recentPlaces || []).length;
+  const IC = {
+    start: I.home, haptic: '<svg viewBox="0 0 24 24"><rect x="7" y="3" width="10" height="18" rx="2.5"/><path d="M3 9v6M21 9v6"/></svg>',
+    live: '<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="2"/><path d="M8.5 8.5a5 5 0 0 0 0 7M15.5 8.5a5 5 0 0 1 0 7M5.6 5.6a9 9 0 0 0 0 12.8M18.4 5.6a9 9 0 0 1 0 12.8"/></svg>',
+    cal: NI.calendar, news: NI.sparkle, update: '<svg viewBox="0 0 24 24"><path d="M20 12a8 8 0 1 1-2.3-5.7M20 4v5h-5"/></svg>',
+    trash: I.trash, hist: I.clock, box: '<svg viewBox="0 0 24 24"><path d="M3.5 7.5 12 3l8.5 4.5v9L12 21l-8.5-4.5v-9Z"/><path d="M3.5 7.5 12 12l8.5-4.5M12 12v9"/></svg>',
+    info: '<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 11v6M12 7.5v.1"/></svg>', lock: '<svg viewBox="0 0 24 24"><rect x="5" y="10.5" width="14" height="10" rx="2.5"/><path d="M8 10.5V8a4 4 0 0 1 8 0v2.5"/></svg>',
+  };
+  view.innerHTML = `
+    <div class="top"><div style="flex:1"><div class="sub">App, Daten & Infos</div><h1>Einstellungen</h1></div></div>
+
+    ${group('Allgemein', `${row('Startseite', 'Was beim Öffnen der App kommt', '', IC.start)}
+      ${seg('startTab', [['route', 'Route'], ['abfahrten', 'Abfahrten']], settings.startTab)}
+      ${row('Haptisches Feedback', 'Leichtes Vibrieren beim Tippen (wo unterstützt)', sw('haptics', settings.haptics), IC.haptic)}`)}
+
+    ${group('Live-Daten', `${row('Verspätungen', rt.configured ? (rt.ok ? '<span class="live"></span>verbunden' + (D.demo ? ' (simuliert)' : '') : 'nicht erreichbar') : 'Noch keine Echtzeit-Quelle – es gelten die Fahrplanzeiten', '', IC.live)}
+      ${D.demo ? row('Simulierte Verspätungen', 'Nur im Demo-Modus', sw('demoLive', settings.demoLive)) : ''}
+      <input class="field" type="url" inputmode="url" placeholder="GTFS-Realtime-URL (TripUpdates)" value="${esc(settings.rtUrl)}" data-rturl>`,
+      `Die Adresse muss Browser-Zugriffe erlauben (CORS).${rt.error ? ' Letzter Fehler: ' + esc(rt.error) : ''}`)}
+
+    ${group('Fahrplan', row(st.demo ? 'Demo-Daten' : `Gültig ${fmtKey(st.feedStart || st.from)} – ${fmtKey(st.feedEnd || st.to)}${st.stale ? ' · <b style="color:var(--bad)">abgelaufen</b>' : ''}`,
+      `${D.stations.length} Haltestellen · ${D.routes.length} Linien · Stand ${new Date(st.generated).toLocaleDateString('de-AT')}`, '', IC.cal))}
+
+    ${group('App', `<button class="srow pressable" data-news>${`<span class="sicon">${IC.news}</span>`}<div class="grow"><div class="stitle">Was ist neu</div><div class="meta">Version ${ver.version} · ${esc(ver.title)}</div></div>${I.chev}</button>
+      <button class="srow pressable" data-update><span class="sicon">${IC.update}</span><div class="grow"><div class="stitle">Nach Updates suchen</div><div class="meta">Lädt die neueste Version der App</div></div>${I.chev}</button>`)}
+
+    ${group('Daten & Speicher', `<button class="srow pressable" data-clear="recent"><span class="sicon">${IC.hist}</span><div class="grow"><div class="stitle">Verlauf löschen</div><div class="meta">${nRecent} zuletzt gesuchte Haltestellen & Adressen</div></div></button>
+      <button class="srow pressable" data-clear="favs"><span class="sicon">${IC.trash}</span><div class="grow"><div class="stitle">Favoriten löschen</div><div class="meta">${nFav} Haltestellen, Linien & Wege</div></div></button>
+      <button class="srow pressable" data-clear="cache"><span class="sicon">${IC.box}</span><div class="grow"><div class="stitle">Offline-Speicher leeren</div><div class="meta">Fahrpläne werden neu geladen</div></div></button>
+      <button class="srow pressable danger" data-clear="all"><span class="sicon">${IC.trash}</span><div class="grow"><div class="stitle">Alles zurücksetzen</div><div class="meta">Einstellungen, Favoriten und Speicher – wie neu installiert</div></div></button>`)}
+
+    ${group('Über', `${row('Datenschutz', 'Keine Konten, keine Cloud. Favoriten und Einstellungen bleiben nur auf diesem Gerät. Bei der Adresssuche wird nur der Suchtext an Photon (OpenStreetMap) geschickt.', '', IC.lock)}
+      ${row('Datenquellen', st.demo ? 'Demo-Daten (erfunden).' : `${esc(D.meta.source || '')} · <a href="https://data.mobilitaetsverbuende.at/" target="_blank" rel="noopener" style="color:var(--accent)">Datenlizenz Mobilitätsverbünde Österreich</a>. Für die App umgewandelt (verändert). Keine Gewähr für Richtigkeit.`, '', IC.info)}`)}
+    <div class="hint">Ländle Bus · Version ${ver.version}</div>`;
+
+  bindControls(() => { view.classList.add('static'); viewSettings(); });
+  view._click = async (e) => {
+    if (e.target.closest('[data-news]')) { showWhatsNew(true); return; }
+    if (e.target.closest('[data-update]')) {
+      haptic(); toast('Suche nach Updates …');
+      try { const reg = await navigator.serviceWorker?.getRegistration(); await reg?.update(); } catch {}
+      setTimeout(() => location.reload(), 600); return;
+    }
+    const c = e.target.closest('[data-clear]'); if (!c) return;
+    const what = c.dataset.clear;
+    if (what === 'recent') { favs.recent = []; favs.recentPlaces = []; saveFavs(); toast('Verlauf gelöscht'); viewSettings(); }
+    if (what === 'favs' && confirm('Alle Favoriten (Haltestellen, Linien und Wege) löschen?')) { favs.stations = []; favs.lines = []; favs.routes = []; saveFavs(); toast('Favoriten gelöscht'); viewSettings(); }
+    if (what === 'cache' && confirm('Offline gespeicherte Fahrpläne löschen? Sie werden beim nächsten Öffnen neu geladen.')) {
+      for (const k of await caches.keys()) if (k.startsWith('data')) await caches.delete(k);
+      toast('Offline-Speicher geleert'); setTimeout(() => location.reload(), 600);
+    }
+    if (what === 'all' && confirm('Wirklich ALLES zurücksetzen? Einstellungen, Favoriten, Verlauf und Offline-Speicher werden gelöscht.')) {
+      Object.keys(localStorage).filter((k) => k.startsWith('vbus.')).forEach((k) => localStorage.removeItem(k));
+      for (const k of await caches.keys()) await caches.delete(k);
+      location.hash = '#/'; location.reload();
+    }
   };
   $('[data-rturl]').onchange = async (e) => {
     setSetting('rtUrl', e.target.value.trim());
     const r = await refreshRealtime(true);
     toast(!settings.rtUrl ? 'Live-Feed entfernt' : r.ok ? `Live-Feed verbunden (${r.delays.size} Fahrten)` : 'Feed nicht erreichbar');
-    if (location.hash.startsWith('#/settings')) viewSettings();
+    viewSettings();
   };
-  requestAnimationFrame(() => layoutSegs());
+  requestAnimationFrame(() => { layoutSegs(); moveTabIndicator(); });
 }
 
 function viewNotFound() {
@@ -871,17 +989,21 @@ async function showWhatsNew(force = false) {
 
 // ============ Router ============
 async function route() {
-  clearTimers(); view.onclick = null;
+  clearTimers(); view.onclick = null; view.oninput = null; view._click = null;
+  view.classList.remove('static'); // Einblend-Animation nur beim Seitenwechsel, nicht beim Neuzeichnen
   const [path, qs] = (location.hash.slice(1) || '/').split('?');
   const parts = path.split('/').filter(Boolean);
   const params = new URLSearchParams(qs || '');
-  const tab = !parts[0] || parts[0] === 'route' || parts[0] === 'journey' ? 'route' : parts[0] === 'settings' ? 'settings' : 'home';
+  const tab = !parts[0] || parts[0] === 'route' || parts[0] === 'journey' ? 'route'
+    : parts[0] === 'settings' ? 'settings' : parts[0] === 'style' ? 'style' : 'home';
   $$('.tabbar a').forEach((a) => a.classList.toggle('on', a.dataset.tab === tab));
+  moveTabIndicator();
   if (!D.ready) return;
   try {
     switch (parts[0]) {
       case undefined: await viewRoute(params); break; // Start = Route
       case 'abfahrten': await viewHome(); break;
+      case 'style': viewPersonalize(); break;
       case 'journey': await viewJourney(+parts[1]); break;
       case 'station': await viewStation(+parts[1]); break;
       case 'trip': await viewTrip(parts[1], +parts[2], parts[3] !== undefined ? +parts[3] : undefined); break;
@@ -913,7 +1035,10 @@ $('.tabbar').addEventListener('click', (e) => {
     view.innerHTML = `<div class="card empty" style="margin-top:60px"><b>Daten konnten nicht geladen werden</b>${esc(e.message)}<br>Bist du offline? Beim ersten Start braucht die App Internet.</div>`;
     return;
   }
+  // Wunsch-Startseite
+  if ((!location.hash || location.hash === '#/') && settings.startTab === 'abfahrten') history.replaceState(null, '', '#/abfahrten');
   route();
+  requestAnimationFrame(() => moveTabIndicator());
   setTimeout(() => showWhatsNew().catch(() => {}), 450);
   if ('serviceWorker' in navigator && location.protocol !== 'file:') {
     // Neue Version installiert → einmal neu laden, damit sie sofort aktiv ist

@@ -6,6 +6,18 @@
 
 export const CHANGELOG = [
   {
+    version: 10,
+    date: '2026-12-04',
+    title: 'Großes Design-Update',
+    items: [
+      ['sparkle', 'Neuer Tab „Personalisierung“', '8 fertige Designs mit einem Tipp – von „Mitternacht“ über „Sonnig“ bis „Terminal“ – und eine Live-Vorschau, die beim Scrollen mitkommt.'],
+      ['moon', 'Neue Stile & Hintergründe', 'Zusätzlich zu Liquid Glass und Matt gibt es OLED (echtes Schwarz) und 8 Hintergrund-Stimmungen wie Polarlicht, Abendrot oder Ozean.'],
+      ['star', 'Viel mehr Feinschliff', 'Glas-Unschärfe und -Deckkraft, Eckenradius, 4 Schriftarten, Linienfarben, 12 Akzentfarben, Animations-Stufen und mehr.'],
+      ['route', 'Zeitstrahl & Begrüßung', 'Jede Verbindung zeigt einen farbigen Zeitstrahl mit Fahrt- und Gehzeiten. Auf der Startseite begrüßt dich die App – gern mit deinem Namen.'],
+      ['calendar', 'Neuer Tab „Einstellungen“', 'Startseite wählen, Haptik, Live-Daten, Updates suchen, Verlauf/Favoriten/Speicher löschen und Infos – alles an einem Ort.'],
+    ],
+  },
+  {
     version: 9,
     date: '2026-12-04',
     title: 'Anschluss-Warnungen',
