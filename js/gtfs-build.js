@@ -298,7 +298,26 @@ const round5 = (x) => Math.round(x * 1e5) / 1e5;
  * Für jeden Tag gilt der Feed, dessen Gültigkeitszeitraum ihn enthält (bei Überlappung der neueste).
  */
 export function mergeBuilds(outs) {
-  if (outs.length === 1) return outs[0];
+  return contentKeys(outs.length === 1 ? outs[0] : mergeInner(outs));
+}
+
+/**
+ * Tagesdateien nach ihrem Inhalt benennen. Die App speichert sie dauerhaft im Cache –
+ * ändert sich der Inhalt (z. B. durch eine verbesserte Aufbereitung), muss sich auch der Name ändern,
+ * sonst nutzt das Handy weiter die alte Datei.
+ */
+export function contentKeys(out) {
+  const rename = {}; const files = {};
+  for (const [k, f] of Object.entries(out.dayFiles)) {
+    const nk = hash(JSON.stringify(f));
+    rename[k] = nk; files[nk] = f;
+  }
+  const days = {};
+  for (const [d, k] of Object.entries(out.meta.days)) days[d] = rename[k] || k;
+  return { ...out, meta: { ...out.meta, days }, dayFiles: files };
+}
+
+function mergeInner(outs) {
   // neuester Feed zuerst → seine Namen/Linien gewinnen
   outs = [...outs].sort((a, b) => (b.meta.feedStart || '').localeCompare(a.meta.feedStart || ''));
   const stations = [], sIdx = new Map(), routes = [], rIdx = new Map(), stopMap = {}, dayFiles = {};

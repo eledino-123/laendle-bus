@@ -40,7 +40,6 @@ body {
   font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Inter", "Segoe UI", Roboto, sans-serif;
   -webkit-font-smoothing: antialiased; overscroll-behavior-y: none;
   -webkit-user-select: none; user-select: none;
-  transition: background .4s var(--ease), color .3s;
 }
 input, button, select { font: inherit; color: inherit; }
 button { border: 0; background: none; padding: 0; cursor: pointer; }
@@ -51,26 +50,35 @@ svg { width: 24px; height: 24px; fill: none; stroke: currentColor; stroke-width:
 /* ============ Hintergrund (nur Glas) ============ */
 .backdrop { position: fixed; inset: 0; z-index: -1; overflow: hidden; pointer-events: none; opacity: 0; transition: opacity .6s; }
 [data-style="glass"] .backdrop { opacity: 1; }
-.backdrop i { position: absolute; border-radius: 50%; filter: blur(60px); }
-.backdrop i:nth-child(1) { width: 70vmax; height: 70vmax; left: -25vmax; top: -30vmax; background: var(--blob-a); animation: drift 26s ease-in-out infinite alternate; }
-.backdrop i:nth-child(2) { width: 55vmax; height: 55vmax; right: -25vmax; top: 25vh; background: var(--blob-b); animation: drift 32s ease-in-out infinite alternate-reverse; }
-.backdrop i:nth-child(3) { width: 60vmax; height: 60vmax; left: -10vmax; bottom: -35vmax; background: var(--blob-c); animation: drift 38s ease-in-out infinite alternate; }
-@keyframes drift { to { transform: translate(6vmax, 5vmax) scale(1.08); } }
+/* Weiche Farbflächen als Verlauf statt filter: blur() – das rechnet die GPU ohne Ruckeln */
+.backdrop i { position: absolute; border-radius: 50%; will-change: transform; transform: translateZ(0); }
+.backdrop i:nth-child(1) { width: 80vmax; height: 80vmax; left: -30vmax; top: -35vmax; background: radial-gradient(closest-side, var(--blob-a), transparent); animation: drift 26s ease-in-out infinite alternate; }
+.backdrop i:nth-child(2) { width: 65vmax; height: 65vmax; right: -30vmax; top: 20vh; background: radial-gradient(closest-side, var(--blob-b), transparent); animation: drift 32s ease-in-out infinite alternate-reverse; }
+.backdrop i:nth-child(3) { width: 70vmax; height: 70vmax; left: -15vmax; bottom: -40vmax; background: radial-gradient(closest-side, var(--blob-c), transparent); animation: drift 38s ease-in-out infinite alternate; }
+@keyframes drift { to { transform: translate3d(6vmax, 5vmax, 0) scale(1.06); } }
 
 /* ============ Oberflächen ============ */
 .card, .glass {
   border-radius: var(--radius);
   background: var(--surface);
   border: 1px solid var(--line);
-  transition: background .3s, border-color .3s, box-shadow .3s, border-radius .3s var(--ease);
+  transition: background-color .3s, border-color .3s;
 }
 [data-style="glass"] .card, [data-style="glass"] .glass {
   background: var(--glass);
   border: 1px solid var(--glass-edge);
-  -webkit-backdrop-filter: blur(26px) saturate(180%);
-  backdrop-filter: blur(26px) saturate(180%);
-  box-shadow: inset 0 1px 0 var(--glass-edge), inset 0 -1px 0 rgba(255,255,255,.04), 0 10px 34px var(--glass-shade);
+  -webkit-backdrop-filter: blur(20px) saturate(170%);
+  backdrop-filter: blur(20px) saturate(170%);
+  box-shadow: inset 0 1px 0 var(--glass-edge), 0 8px 28px var(--glass-shade);
 }
+/* Kleine Elemente ohne Echtzeit-Unschärfe (teuer bei vielen Knöpfen) – optisch kaum ein Unterschied */
+[data-style="glass"] .chip.card, [data-style="glass"] .icon-btn.card, [data-style="glass"] .seg.card,
+[data-style="glass"] .swatch, [data-style="glass"] .search.card {
+  -webkit-backdrop-filter: none; backdrop-filter: none;
+  background: var(--glass-strong);
+  box-shadow: inset 0 1px 0 var(--glass-edge), 0 4px 14px var(--glass-shade);
+}
+[data-style="glass"] .chip.card.on { background: var(--accent); }
 [data-style="glass"][data-theme="light"] .card { border-color: rgba(255,255,255,.7); }
 [data-style="matte"] .card { box-shadow: 0 1px 2px rgba(0,0,0,.04); }
 [data-style="matte"][data-theme="dark"] .card { box-shadow: none; }
@@ -81,10 +89,11 @@ svg { width: 24px; height: 24px; fill: none; stroke: currentColor; stroke-width:
   max-width: 640px; margin: 0 auto;
   display: flex; flex-direction: column; gap: var(--gap);
 }
-.view > * { animation: rise .45s var(--ease) both; }
-.view > *:nth-child(2) { animation-delay: .03s; } .view > *:nth-child(3) { animation-delay: .06s; }
-.view > *:nth-child(4) { animation-delay: .09s; } .view > *:nth-child(n+5) { animation-delay: .12s; }
-@keyframes rise { from { opacity: 0; transform: translateY(12px) scale(.99); } }
+/* Seitenwechsel: nur opacity + transform (GPU), kurz, max. 4 gestaffelte Elemente */
+.view > * { animation: rise .34s var(--ease) both; }
+.view > *:nth-child(2) { animation-delay: .025s; } .view > *:nth-child(3) { animation-delay: .05s; }
+.view > *:nth-child(n+4) { animation-delay: .075s; }
+@keyframes rise { from { opacity: 0; transform: translate3d(0, 10px, 0); } }
 [data-motion="off"] *, [data-motion="off"] *::before { animation: none !important; transition: none !important; }
 @media (prefers-reduced-motion: reduce) { .view > *, .backdrop i { animation: none !important; } }
 
@@ -173,8 +182,10 @@ svg { width: 24px; height: 24px; fill: none; stroke: currentColor; stroke-width:
 .delay.ok { color: var(--ok); background: color-mix(in srgb, var(--ok) 14%, transparent); }
 .delay.late { color: var(--warn); background: color-mix(in srgb, var(--warn) 16%, transparent); }
 .delay.very { color: var(--bad); background: color-mix(in srgb, var(--bad) 14%, transparent); }
-.live { display: inline-block; width: 7px; height: 7px; border-radius: 50%; background: var(--ok); margin-right: 5px; vertical-align: 1px; box-shadow: 0 0 0 0 rgba(31,174,91,.6); animation: pulse 2s infinite; }
-@keyframes pulse { 70% { box-shadow: 0 0 0 7px rgba(31,174,91,0); } 100% { box-shadow: 0 0 0 0 rgba(31,174,91,0); } }
+/* Live-Punkt: pulsierender Ring per transform/opacity statt box-shadow (kein Neuzeichnen pro Frame) */
+.live { position: relative; display: inline-block; width: 7px; height: 7px; border-radius: 50%; background: var(--ok); margin-right: 5px; vertical-align: 1px; }
+.live::after { content: ""; position: absolute; inset: 0; border-radius: 50%; background: var(--ok); animation: pulse 2s ease-out infinite; will-change: transform, opacity; }
+@keyframes pulse { from { transform: scale(1); opacity: .6; } 70%, to { transform: scale(2.8); opacity: 0; } }
 
 /* ============ Favoriten-Karte (Mini-Tafel) ============ */
 .fav { padding: calc(var(--pad) - 2px); display: block; }
@@ -384,7 +395,7 @@ details.mid[open] summary .n { color: var(--muted); }
   animation: news-in .7s var(--spring) both;
 }
 [data-style="glass"] .news { background: var(--glass-strong); }
-.news-glow { position: absolute; inset: -40% -20% auto; height: 260px; background: radial-gradient(closest-side, rgba(var(--accent-rgb), .45), transparent); filter: blur(10px); pointer-events: none; animation: glow 3.5s ease-in-out infinite alternate; }
+.news-glow { position: absolute; inset: -40% -20% auto; height: 260px; background: radial-gradient(closest-side, rgba(var(--accent-rgb), .45), transparent); pointer-events: none; animation: glow 3.5s ease-in-out infinite alternate; will-change: transform, opacity; }
 .news-badge {
   position: relative; width: 68px; height: 68px; margin: 0 auto 14px; border-radius: 22px; display: grid; place-items: center;
   background: linear-gradient(135deg, var(--accent), color-mix(in srgb, var(--accent) 55%, #ff7ab6)); color: var(--on-accent);

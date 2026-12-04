@@ -6,6 +6,16 @@
 
 export const CHANGELOG = [
   {
+    version: 6,
+    date: '2026-12-04',
+    title: 'Neues Icon & flüssiger',
+    items: [
+      ['sparkle', 'Neues App-Icon', 'Weißer Standort-Pin auf Schwarz. Tipp: App einmal vom Home-Bildschirm entfernen und neu hinzufügen, damit das iPhone das neue Icon zeigt.'],
+      ['seat', 'Direktverbindungen zuverlässig', 'Fahrplandaten werden nach einem Update jetzt immer frisch geladen – so erscheinen z. B. die durchgehenden 186er nach Bregenz auch wirklich.'],
+      ['moon', 'Flüssigere Animationen', 'Hintergrund, Glas-Effekt und Live-Anzeige laufen jetzt deutlich ruhiger, auch während der Routensuche.'],
+    ],
+  },
+  {
     version: 5,
     date: '2026-12-04',
     title: 'Sitzen bleiben – jetzt richtig',

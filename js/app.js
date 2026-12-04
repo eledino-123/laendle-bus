@@ -551,9 +551,15 @@ async function viewRoute(params) {
     }
     return out;
   };
+  // zwischen den Suchen kurz Luft holen, damit laufende Animationen nicht stocken
+  const breathe = () => new Promise((r) => requestAnimationFrame(() => setTimeout(r, 0)));
+  await breathe(); await breathe();
   const fast = await searchMode(5);
+  await breathe();
   const direct = await searchMode(3, 1);
+  await breathe();
   const oneChange = await searchMode(3, 2);
+  if (!location.hash.startsWith('#/route') && location.hash !== '' && location.hash !== '#/') return; // inzwischen weggeblättert
   // zusammenführen, Doppelte entfernen, klar schlechtere (früher los, später an, mehr Umstiege) aussortieren
   const sig = (j) => j.legs.map((l) => (l.walk ? 'w' : (l.chain || [l.trip]).join('.') + '@' + l.dep)).join('|') + '#' + j.absDep;
   const all = [...new Map([...fast, ...direct, ...oneChange].map((j) => [sig(j), j])).values()];
@@ -619,6 +625,7 @@ function journeyCard(j, k, names) {
 }
 function relTxtShort(sec) {
   const m = Math.round((sec - nowSec()) / 60);
+  if (m < -1) return ''; // schon vorbei (z. B. frühere Uhrzeit gewählt)
   if (m <= 0) return '· <b class="now">jetzt</b>';
   return m < 60 ? `· in ${m} min` : '';
 }
