@@ -6,6 +6,15 @@
 
 export const CHANGELOG = [
   {
+    version: 9,
+    date: '2026-12-04',
+    title: 'Anschluss-Warnungen',
+    items: [
+      ['clock', 'Knappe Umstiege', 'Verbindungen mit wenig Umsteigezeit sind jetzt markiert („⏱ Knapper Umstieg“), in der Detailansicht steht, wie viel Zeit bleibt.'],
+      ['platform', 'Bereit für Live-Daten', 'Sobald es Echtzeitdaten gibt, warnt die App automatisch: „Anschluss gefährdet“, wenn ein Bus Verspätung hat und der Umstieg nicht mehr reicht.'],
+    ],
+  },
+  {
     version: 8,
     date: '2026-12-04',
     title: 'Mehr Luft',

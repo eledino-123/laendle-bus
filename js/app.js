@@ -552,7 +552,8 @@ async function viewRoute(params) {
     return out;
   };
   // zwischen den Suchen kurz Luft holen, damit laufende Animationen nicht stocken
-  const breathe = () => new Promise((r) => requestAnimationFrame(() => setTimeout(r, 0)));
+  // (rAF pausiert in Hintergrund-Tabs → zusätzlich Timeout, damit die Suche nie hängen bleibt)
+  const breathe = () => new Promise((r) => { let done = false; const go = () => { if (!done) { done = true; r(); } }; requestAnimationFrame(() => setTimeout(go, 0)); setTimeout(go, 60); });
   await breathe(); await breathe();
   const fast = await searchMode(5);
   await breathe();
@@ -617,7 +618,12 @@ function journeyCard(j, k, names) {
   const p0 = r0 ? platformAt(t0, r0.from) : '';
   const where = r0 ? `ab ${esc(nm(r0.from))}${p0 ? ` <span class="plat">${esc(platLabel(D.routes[t0.r], p0))}</span>` : ''}` : '';
   return `<a class="card journey pressable" href="#/journey/${k}">
-    ${j.tag ? `<div class="j-tag ${j.tag}">${j.tag === 'fast' ? '⚡ Am schnellsten' : '🛋 Ohne Umstieg'}</div>` : ''}
+    ${(() => {
+      const lv = Object.values(transferRisks(j)).reduce((a, r) => (RISK_ORDER[r.level] > RISK_ORDER[a] ? r.level : a), 'ok');
+      const risk = lv === 'miss' ? '<span class="j-tag miss">❗ Anschluss nicht erreichbar</span>' : lv === 'risk' ? '<span class="j-tag risk">⚠ Anschluss gefährdet</span>' : lv === 'tight' ? '<span class="j-tag tight">⏱ Knapper Umstieg</span>' : '';
+      const tag = j.tag ? `<span class="j-tag ${j.tag}">${j.tag === 'fast' ? '⚡ Am schnellsten' : '🛋 Ohne Umstieg'}</span>` : '';
+      return tag || risk ? `<div class="j-tags">${tag}${risk}</div>` : '';
+    })()}
     <div class="row1"><div class="times num">${j.dayOff > 0 ? `<span class="day-chip">${esc(dayWord(j.dayOff))}</span>` : ''}${hm(j.dep)} – ${hm(j.arr)}${dayTag(j.arr)}</div><div class="dur">${durTxt(j.arr - j.dep)}</div></div>
     <div class="legs">${summary}<span style="margin-left:auto">${j.changes <= 0 ? 'direkt' : j.changes + ' Umstieg' + (j.changes > 1 ? 'e' : '')}</span></div>
     <div class="legs">${names.today ? (firstDl !== null ? `<span class="live"></span>` : '') + `${hm(r0 ? r0.dep : j.dep)} ${relTxtShort(abs(r0 ? r0.dep : j.dep) + (firstDl || 0))} ` : ''}${where} ${delayBadge(firstDl)}</div>
@@ -630,6 +636,43 @@ function relTxtShort(sec) {
   return m < 60 ? `· in ${m} min` : '';
 }
 
+// ============ Anschluss-Warnungen ============
+// Für jeden Umstieg: geplante Zeit vs. benötigte Zeit (2 min am selben Halt, sonst Fußweg).
+// Mit Live-Daten wird die Verspätung des Zubringers eingerechnet.
+const MIN_CHANGE_S = 120, TIGHT_EXTRA_S = 60;
+const RISK_ORDER = { ok: 0, tight: 1, risk: 2, miss: 3 };
+function transferRisks(j) {
+  const w = j.w; const out = {};
+  let lastRide = null, walk = 0;
+  j.legs.forEach((l, i) => {
+    if (l.walk) { if (lastRide) walk += l.arr - l.dep; return; }
+    if (lastRide) {
+      const tA = w.trips[(lastRide.chain || [lastRide.trip]).at(-1)], tB = w.trips[l.trip];
+      const dA = delayFor(tA, lastRide.to), dB = delayFor(tB, l.from);
+      const need = walk > 0 ? walk : MIN_CHANGE_S;
+      const planned = l.dep - lastRide.arr;
+      const live = dA !== null || dB !== null ? (l.dep + (dB || 0)) - (lastRide.arr + (dA || 0)) : null;
+      let level = 'ok';
+      if (live !== null && live < (walk > 0 ? walk : 0)) level = 'miss';
+      else if (live !== null && live < need) level = 'risk';
+      else if ((live ?? planned) < need + TIGHT_EXTRA_S) level = 'tight';
+      out[i] = { level, planned, live, need, walk, dA, dB, at: l.from, lineA: D.routes[tA.r], lineB: D.routes[tB.r] };
+    }
+    lastRide = l; walk = 0;
+  });
+  return out;
+}
+function changeStep(rk) {
+  const min = (s) => Math.round(s / 60);
+  const where = esc(D.stations[rk.at]?.name || '');
+  const base = rk.walk > 0 ? `${min(rk.planned)} min inkl. ${min(rk.walk)} min Fußweg` : `${min(rk.planned)} min Zeit`;
+  let msg = '';
+  if (rk.level === 'miss') msg = `${lineBadge(rk.lineA, 'sm')} hat ${rk.dA > 0 ? '+' + min(rk.dA) + ' min' : 'Verspätung'} – der Anschluss ${lineBadge(rk.lineB, 'sm')} wird voraussichtlich <b>nicht erreicht</b>.`;
+  else if (rk.level === 'risk') msg = `${lineBadge(rk.lineA, 'sm')} hat ${rk.dA > 0 ? '+' + min(rk.dA) + ' min' : 'Verspätung'} – nur noch ca. ${Math.max(0, min(rk.live))} min zum Umsteigen. <b>Anschluss gefährdet.</b>`;
+  else if (rk.level === 'tight') msg = rk.walk > 0 ? 'Knapper Anschluss mit Fußweg – zügig gehen.' : 'Knapper Anschluss – schon bei kleiner Verspätung wird es eng.';
+  return `<div class="step change lvl-${rk.level}"><div class="ico">${rk.level === 'ok' ? I.clock : I.warn}</div><div class="grow"><b>Umsteigen in ${where}</b> · ${base}${msg ? `<div class="meta">${msg}</div>` : ''}</div></div>`;
+}
+
 // ============ Ansicht: Verbindungsdetails ============
 function viewJourney(k) {
   const R = routeState.results; const j = R && R.list[k];
@@ -639,6 +682,9 @@ function viewJourney(k) {
   const pos = (i) => (i === -1 ? R.fromSpec : i === -2 ? R.toSpec : D.stations[i]);
   const meters = (a, b) => { const A = pos(a), B = pos(b); return A && B && A.lat !== undefined && B.lat !== undefined ? Math.round(distance(A.lat, A.lon, B.lat, B.lon) * 1.25 / 10) * 10 : null; };
   const parts = [];
+  const risks = transferRisks(j);
+  const worst = Object.values(risks).reduce((a, r) => (RISK_ORDER[r.level] > RISK_ORDER[a] ? r.level : a), 'ok');
+  if (worst === 'risk' || worst === 'miss') parts.push(`<div class="risk-banner ${worst}">${I.warn}<div><b>${worst === 'miss' ? 'Anschluss wird voraussichtlich nicht erreicht' : 'Anschluss gefährdet'}</b><div class="meta">Wegen Verspätung reicht die Umsteigezeit evtl. nicht. Plane eine spätere Verbindung ein.</div></div></div>`);
   j.legs.forEach((l, i) => {
     const prev = j.legs[i - 1];
     if (l.walk) {
@@ -646,13 +692,9 @@ function viewJourney(k) {
       parts.push(`<div class="step walk"><div class="ico">${I.walk}</div><div class="grow"><b>${min} min zu Fuß</b>${m ? ` · ca. ${fmtDist(m)}` : ''}<div class="meta">${esc(nm(l.from))} → ${esc(nm(l.to))}</div></div></div>`);
       return;
     }
-    // Umstieg
-    if (prev && !prev.walk) {
-      const wait = Math.round((l.dep - prev.arr) / 60);
-      parts.push(`<div class="step change"><div class="ico">${I.clock}</div><div class="grow"><b>Umsteigen</b> · ${wait} min Zeit</div></div>`);
-    } else if (prev && prev.walk && j.legs[i - 2] && !j.legs[i - 2].walk) {
-      parts.push(`<div class="step change"><div class="ico">${I.clock}</div><div class="grow"><b>Umsteigen</b> · ${Math.round((l.dep - j.legs[i - 2].arr) / 60)} min inkl. Fußweg</div></div>`);
-    }
+    // Umstieg (mit Warnung, falls knapp oder durch Verspätung gefährdet)
+    const rk = risks[i];
+    if (rk) parts.push(changeStep(rk));
     const chain = l.chain || [l.trip];
     const t = w.trips[chain[0]], r = D.routes[t.r];
     const tEnd = w.trips[chain[chain.length - 1]];
