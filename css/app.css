@@ -11,13 +11,15 @@
   /* Kartengröße */
   --pad: 16px; --radius: 22px; --row-h: 64px; --badge: 44px;
   /* Dichte */
-  --gap: 12px; --row-pad: 12px;
+  --gap: 14px; --row-pad: 12px;
   color-scheme: light dark;
 }
 [data-card="s"] { --pad: 12px; --radius: 16px; --row-h: 54px; --badge: 38px; }
 [data-card="l"] { --pad: 20px; --radius: 28px; --row-h: 76px; --badge: 52px; }
 [data-density="compact"] { --gap: 8px; --row-pad: 7px; }
-[data-density="airy"] { --gap: 18px; --row-pad: 16px; }
+[data-density="airy"] { --gap: 22px; --row-pad: 16px; }
+/* Unter-Container (Routenergebnisse, Favoriten) bekommen denselben Abstand wie die Seite */
+[data-res], [data-favs] { display: flex; flex-direction: column; gap: var(--gap); }
 
 [data-theme="light"] {
   --bg: #eef1f6; --text: #0e1116; --muted: rgba(14,17,22,.56); --faint: rgba(14,17,22,.08);

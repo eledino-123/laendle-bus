@@ -6,6 +6,15 @@
 
 export const CHANGELOG = [
   {
+    version: 8,
+    date: '2026-12-04',
+    title: 'Mehr Luft',
+    items: [
+      ['route', 'Abstände bei Routen', 'Die Verbindungen haben jetzt mehr Abstand zueinander – und die Einstellung „Dichte“ wirkt auch auf die Routenliste und Favoriten.'],
+      ['sparkle', 'Leiste unten', 'Die Navigationsleiste sitzt wieder wie vorher.'],
+    ],
+  },
+  {
     version: 7,
     date: '2026-12-04',
     title: 'Fehler behoben',
