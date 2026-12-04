@@ -663,7 +663,7 @@ function viewJourney(k) {
     const dlA = delayFor(t, l.from), dlB = delayFor(tEnd, l.to);
     const pa = stops[a]?.plat || platformAt(t, l.from), pb = stops[b]?.plat || platformAt(tEnd, l.to);
     const switches = mid.filter((s) => s.switchTo !== undefined);
-    const seatNote = switches.map((s) => { const nr = D.routes[w.trips[s.switchTo].r]; return `<div class="seat-note">${NI.seat} In ${esc(nm(s.station))} wird der ${isRail(nr) ? 'Zug' : 'Bus'} zur Linie ${lineBadge(nr, 'sm')} → ${esc(w.trips[s.switchTo].h)}. <b>Sitzen bleiben.</b></div>`; }).join('');
+    const seatNote = switches.map((s) => { const nr = D.routes[w.trips[s.switchTo].r]; return `<div class="seat-note">${NI.seat}<span>In ${esc(nm(s.station))} wird der ${isRail(nr) ? 'Zug' : 'Bus'} zur Linie ${lineBadge(nr, 'sm')} → ${esc(w.trips[s.switchTo].h)}. <b>Sitzen bleiben.</b></span></div>`; }).join('');
     parts.push(`<div class="ride" style="${lineVars(r)}">
       <div class="ride-h">${lineBadge(r)}<div class="grow"><div class="title">${isRail(r) ? 'Zug' : 'Bus'} ${esc(r.short)} → ${esc(tEnd.h)}</div><div class="meta">${esc(r.long || '')}</div></div></div>
       ${seatNote}

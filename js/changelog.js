@@ -6,6 +6,15 @@
 
 export const CHANGELOG = [
   {
+    version: 5,
+    date: '2026-12-04',
+    title: 'Sitzen bleiben – jetzt richtig',
+    items: [
+      ['seat', 'Durchgehende Busse', 'Busse, die mehrmals die Nummer wechseln, werden jetzt erkannt – z. B. 186 → 181 → 131 von Mäder bis Bregenz Bahnhof ohne Umstieg.'],
+      ['sofa', 'Bis zum Ziel sitzen', 'Die Suche lässt dich nicht mehr eine Station früher aussteigen, nur um 2 Minuten zu Fuß zu sparen.'],
+    ],
+  },
+  {
     version: 4,
     date: '2026-12-04',
     title: 'Züge & bequemere Routen',

@@ -6,6 +6,7 @@ const MIN_CHANGE = 120;      // Umstiegszeit an derselben Station (s)
 const WALK_MAX = 400;        // max. Umsteige-Fußweg zwischen Stationen (m)
 const WALK_SPEED = 1.1;      // m/s inkl. Umweg
 const ACCESS_MAX = 1200;     // max. Fußweg von/zu einer Adresse (m)
+const WALK_TO_DEST_PENALTY = 180; // zur Ziel-Haltestelle laufen statt sitzen bleiben: erst ab 3 min Ersparnis
 
 let grid = null; const CELL = 0.005;
 const gk = (a, b) => a + ',' + b;
@@ -84,7 +85,8 @@ function scanFast(w, origin, dest, t0) {
     if (arr < S[b]) {
       S[b] = arr; J[b] = { enter: T[trip], exit: i }; check(b);
       for (const [o, dur] of fp[b]) {
-        if (arr + dur < S[o]) { S[o] = arr + dur; J[o] = { walk: true, from: b, dur, at: arr }; check(o); }
+        const pen = o === dest.station ? WALK_TO_DEST_PENALTY : 0;
+        if (arr + dur + pen < S[o]) { S[o] = arr + dur + pen; J[o] = { walk: true, from: b, dur, at: arr }; check(o); }
       }
     }
   }
@@ -156,7 +158,10 @@ function scanK(w, origin, dest, t0, K) {
       }
       if (arr < S[b]) {
         S[b] = arr; R[b] = 1; J[b] = { enter: T[trip], exit: i }; check(b);
-        for (const [o, dur] of fp[b]) if (arr + dur < S[o]) { S[o] = arr + dur; R[o] = 0; J[o] = { walk: true, from: b, dur, at: arr }; check(o); }
+        for (const [o, dur] of fp[b]) {
+          const pen = o === dest.station ? WALK_TO_DEST_PENALTY : 0;
+          if (arr + dur + pen < S[o]) { S[o] = arr + dur + pen; R[o] = 0; J[o] = { walk: true, from: b, dur, at: arr }; check(o); }
+        }
       }
     }
     rounds.push({ S, J });

@@ -198,8 +198,10 @@ export function buildFromGTFS(files, opts) {
   if (files['transfers.txt']) {
     parseCSV(files['transfers.txt'], (r) => {
       if (r.transfer_type !== '4' || !r.from_trip_id || !r.to_trip_id) return;
+      // Pro Fahrt kann es mehrere Kandidaten geben (je nach Verkehrstag) → alle merken,
+      // die App wählt später den, der am jeweiligen Tag fährt
       const a = trips.get(r.from_trip_id);
-      if (a && trips.has(r.to_trip_id) && !a.next) { a.next = r.to_trip_id; nSeat++; }
+      if (a && trips.has(r.to_trip_id)) { (a.next ||= []).push([r.to_trip_id, r.service_id || '']); nSeat++; }
     });
   }
   log(`Weiterfahrten ohne Umstieg: ${nSeat}`);
@@ -269,7 +271,10 @@ export function buildFromGTFS(files, opts) {
           q.push(pls ? pls.split('|') : 0);
         }
         let oi = oIdx.get(t.prof); if (oi === undefined) { oi = o.length; oIdx.set(t.prof, oi); o.push(t.prof.split(',').map(Number)); }
-        tList.push(t.next ? [t.r, t.h, id, pi, oi, t.start, t.next] : [t.r, t.h, id, pi, oi, t.start]);
+        // nur Kandidaten behalten, die an diesem Tagestyp auch fahren
+        // (Kalender der Weiterfahrt – z. B. „TraCal_31“ – muss an diesem Tag gelten, falls angegeben)
+        const nx = t.next && [...new Set(t.next.filter(([n, svc]) => set.has(trips.get(n).s) && (!svc || set.has(svc))).map(([n]) => n))];
+        tList.push(nx && nx.length ? [t.r, t.h, id, pi, oi, t.start, nx.join('|')] : [t.r, t.h, id, pi, oi, t.start]);
       }
       tList.sort((a, b) => a[5] - b[5]);
       dayFiles[key] = { v: 2, p, q, o, t: tList };

@@ -118,8 +118,10 @@ export async function getWindow(base = midnight()) {
     const byId = new Map(trips.map((t, i) => [t.id + '|' + t.day, i]));
     trips.forEach((t, i) => {
       if (!t.nextId) return;
-      const j = byId.get(t.nextId + '|' + t.day);
-      if (j !== undefined && trips[j].prev === -1) { t.next = j; trips[j].prev = i; }
+      for (const id of String(t.nextId).split('|')) {
+        const j = byId.get(id + '|' + t.day);
+        if (j !== undefined && trips[j].prev === -1) { t.next = j; trips[j].prev = i; break; }
+      }
     });
     // nach Abfahrt sortieren
     const n = rows.length / 5;
