@@ -5,7 +5,8 @@
 //   meta     { generated, from, to, days: { "YYYYMMDD": dayKey }, demo, source }
 //   stations { s: [[name, lat, lon, key]], r: [[route_id, short, long, color, textColor, type]] }
 //   dayFiles { dayKey: { v: 2, p: [[stationIdx…]], q: [[Steig…] | 0], o: [[arr0, dep0, arr1, dep1…]],
-//                        t: [[routeIdx, headsign, gtfsTripId, patternIdx, profileIdx, startSec]] } }
+//                        t: [[routeIdx, headsign, gtfsTripId, patternIdx, profileIdx, startSec, nextTripId?]] } }
+//                        (nextTripId = Weiterfahrt im selben Fahrzeug)
 //   stopMap  { gtfs_stop_id: stationIdx }   (für GTFS-Realtime)
 
 export function parseCSV(text, onRow) {
@@ -167,11 +168,41 @@ export function buildFromGTFS(files, opts) {
 
   // ---------- Fahrten ----------
   const trips = new Map();
+  // Fernzüge haben interne Liniennamen („A11“) – Fahrgäste kennen die Gattung aus trip_short_name („RJX 568“)
+  const RAIL_COL = { S: '0A7A3E', R: '5B6470', REX: '5B6470' };
+  const isRailType = (t) => t === 2 || (t >= 100 && t <= 117);
+  const virtRoute = (ri, tsn) => {
+    const base = routes[ri];
+    if (!isRailType(base[5]) || !tsn || /^(S|R|REX)\s?\d+$/i.test(base[1])) {
+      if (isRailType(base[5]) && !base[3]) base[3] = RAIL_COL[(base[1].match(/^[A-Z]+/i) || [''])[0].toUpperCase()] || '';
+      return ri;
+    }
+    const cat = tsn.trim().split(/\s+/)[0];
+    const key = base[0] + '|' + cat;
+    let vi = routeIdx.get(key);
+    if (vi === undefined) {
+      vi = routes.length; routeIdx.set(key, vi);
+      routes.push([key, cat, base[2], RAIL_COL[cat.toUpperCase()] || 'B5121B', 'FFFFFF', base[5]]);
+    }
+    return vi;
+  };
   parseCSV(files['trips.txt'], (r) => {
-    const ri = routeIdx.get(r.route_id); if (ri === undefined) return;
+    let ri = routeIdx.get(r.route_id); if (ri === undefined) return;
+    ri = virtRoute(ri, r.trip_short_name);
     trips.set(r.trip_id, { r: ri, s: r.service_id, h: (r.trip_headsign || '').trim(), st: [] });
   });
   log(`Fahrten: ${trips.size}`);
+
+  // Weiterfahrten im selben Fahrzeug (transfer_type 4 = „sitzen bleiben“, z. B. Linie 186 → 185)
+  let nSeat = 0;
+  if (files['transfers.txt']) {
+    parseCSV(files['transfers.txt'], (r) => {
+      if (r.transfer_type !== '4' || !r.from_trip_id || !r.to_trip_id) return;
+      const a = trips.get(r.from_trip_id);
+      if (a && trips.has(r.to_trip_id) && !a.next) { a.next = r.to_trip_id; nSeat++; }
+    });
+  }
+  log(`Weiterfahrten ohne Umstieg: ${nSeat}`);
 
   let nST = 0;
   parseCSV(files['stop_times.txt'], (r) => {
@@ -238,7 +269,7 @@ export function buildFromGTFS(files, opts) {
           q.push(pls ? pls.split('|') : 0);
         }
         let oi = oIdx.get(t.prof); if (oi === undefined) { oi = o.length; oIdx.set(t.prof, oi); o.push(t.prof.split(',').map(Number)); }
-        tList.push([t.r, t.h, id, pi, oi, t.start]);
+        tList.push(t.next ? [t.r, t.h, id, pi, oi, t.start, t.next] : [t.r, t.h, id, pi, oi, t.start]);
       }
       tList.sort((a, b) => a[5] - b[5]);
       dayFiles[key] = { v: 2, p, q, o, t: tList };
@@ -284,7 +315,7 @@ export function mergeBuilds(outs) {
   const remapped = outs.map((o, n) => {
     const { sm, rm } = maps[n]; const files = {};
     for (const [k, f] of Object.entries(o.dayFiles)) {
-      files[k] = { p: f.p.map((pat) => pat.map((i) => sm[i])), q: f.q || f.p.map(() => 0), o: f.o, t: f.t.map((t) => [rm[t[0]], t[1], t[2], t[3], t[4], t[5]]) };
+      files[k] = { p: f.p.map((pat) => pat.map((i) => sm[i])), q: f.q || f.p.map(() => 0), o: f.o, t: f.t.map((t) => [rm[t[0]], ...t.slice(1)]) };
     }
     return files;
   });
@@ -314,7 +345,7 @@ export function mergeBuilds(outs) {
     for (const [n, k] of parts) {
       const src = remapped[n][k]; const pOff = f.p.length, oOff = f.o.length;
       f.p.push(...src.p); f.q.push(...src.q); f.o.push(...src.o);
-      for (const t of src.t) f.t.push([t[0], t[1], t[2], t[3] + pOff, t[4] + oOff, t[5]]);
+      for (const t of src.t) f.t.push([t[0], t[1], t[2], t[3] + pOff, t[4] + oOff, ...t.slice(5)]);
     }
     f.t.sort((a, b) => a[5] - b[5]);
     dayFiles[key] = f;

@@ -54,7 +54,7 @@ zips.forEach((zip, n) => {
   }
   const read = (f) => (existsSync(join(dir, f)) ? readFileSync(join(dir, f), 'utf8') : undefined);
   const files = {};
-  for (const f of ['stops.txt', 'routes.txt', 'trips.txt', 'stop_times.txt', 'calendar.txt', 'calendar_dates.txt', 'feed_info.txt']) files[f] = read(f);
+  for (const f of ['stops.txt', 'routes.txt', 'trips.txt', 'stop_times.txt', 'calendar.txt', 'calendar_dates.txt', 'feed_info.txt', 'transfers.txt']) files[f] = read(f);
   const out = buildFromGTFS(files, {
     start, days,
     // Vorarlberg + Rand (Lindau, Buchs SG, St. Anton) – schneidet österreichweite Bahndaten zu

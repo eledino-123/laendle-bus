@@ -186,10 +186,11 @@ function openTimePicker(current) {
         <div class="body">
           <div class="chips" data-days>${days.map(([i, l]) => `<button class="chip card ${i === dayOff ? 'on' : ''}" data-day="${i}">${esc(l)}</button>`).join('')}</div>
           <div class="time-row">
-            <button class="icon-btn card" data-step="-15" aria-label="15 Minuten früher">−</button>
+            <button class="icon-btn card" data-step="-5" aria-label="5 Minuten früher">−</button>
             <input class="time-input" type="time" value="${hhmm}" step="60" data-time>
-            <button class="icon-btn card" data-step="15" aria-label="15 Minuten später">+</button>
+            <button class="icon-btn card" data-step="5" aria-label="5 Minuten später">+</button>
           </div>
+          <div class="chips quick-times">${[-60, -30, -10, 10, 30, 60].map((m) => `<button class="chip card" data-step="${m}">${m > 0 ? '+' : '−'}${Math.abs(m) >= 60 ? Math.abs(m) / 60 + ' h' : Math.abs(m) + ' min'}</button>`).join('')}</div>
           <button class="btn" data-ok>Übernehmen</button>
           <button class="btn ghost" data-now>Jetzt</button>
         </div></div>`;
@@ -208,8 +209,10 @@ function openTimePicker(current) {
     root.querySelectorAll('[data-step]').forEach((b) => (b.onclick = () => {
       haptic();
       const [h, m] = (input.value || hhmm).split(':').map(Number);
-      let t = (h * 60 + m + +b.dataset.step + 1440) % 1440;
-      t = Math.round(t / 5) * 5 % 1440;
+      // in 5-Minuten-Raster einrasten: 08:47 +5 → 08:50, −5 → 08:45
+      const step = +b.dataset.step; const cur = h * 60 + m;
+      let t = step > 0 ? Math.floor(cur / 5) * 5 + step : Math.ceil(cur / 5) * 5 + step;
+      t = ((t % 1440) + 1440) % 1440;
       input.value = `${String(Math.floor(t / 60)).padStart(2, '0')}:${String(t % 60).padStart(2, '0')}`;
     }));
     $('[data-now]', root).onclick = () => { haptic(); close(null); };
@@ -402,7 +405,9 @@ async function viewTrip(baseKey, tripIdx, fromIdx) {
     <div class="top"><button class="icon-btn card" data-back aria-label="Zurück">${I.back}</button>
       ${lineBadge(route)}<div style="flex:1;min-width:0"><div class="sub">${esc(route.long || 'Linie ' + route.short)}</div><h1 class="sm" style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${esc(trip.h)}</h1></div>
       <button class="icon-btn card ${favs.lines.includes(route.id) ? 'on' : ''}" data-star aria-label="Linie merken">${I.star}</button></div>
+    ${trip.prev >= 0 ? `<a class="card seat-note" href="#/trip/${baseKey}/${trip.prev}">${NI.seat}<span>Kommt als Linie ${lineBadge(D.routes[w.trips[trip.prev].r], 'sm')} aus ${esc(D.stations[stops[0].station].name)} – vorher anzeigen</span></a>` : ''}
     <div class="card timeline" style="${lineVars(route)}" data-tl></div>
+    ${trip.next >= 0 ? `<a class="card seat-note" href="#/trip/${baseKey}/${trip.next}">${NI.seat}<span>Fährt weiter als Linie ${lineBadge(D.routes[w.trips[trip.next].r], 'sm')} → ${esc(w.trips[trip.next].h)}. <b>Sitzen bleiben.</b></span></a>` : ''}
     <a class="btn ghost" href="#/line/${encodeURIComponent(route.id)}">Alle Halte der Linie ${esc(route.short)}</a>`;
   $('[data-back]').onclick = () => (history.length > 1 ? history.back() : (location.hash = '#/'));
   $('[data-star]').onclick = (e) => { haptic(); const on = toggleFav('lines', route.id); e.currentTarget.classList.toggle('on', on); toast(on ? `Linie ${route.short} gemerkt` : 'Linie entfernt'); };
@@ -575,7 +580,8 @@ function journeyCard(j, k, names) {
   const abs = (s) => (j.absDep ?? j.dep) + (s - j.dep); // Sekunden relativ zu heute 0 Uhr
   const rides = j.legs.filter((l) => !l.walk);
   const firstDl = rides[0] ? delayFor(w.trips[rides[0].trip], rides[0].from) : null;
-  const summary = j.legs.map((l) => l.walk ? `${I.walk}${Math.max(1, Math.round((l.arr - l.dep) / 60))}'` : lineBadge(D.routes[w.trips[l.trip].r], 'sm')).join(I.chev);
+  const summary = j.legs.map((l) => l.walk ? `${I.walk}${Math.max(1, Math.round((l.arr - l.dep) / 60))}'`
+    : `<span class="thru-group">${(l.chain || [l.trip]).map((ti) => lineBadge(D.routes[w.trips[ti].r], 'sm')).join('<span class="thru" title="sitzen bleiben">·</span>')}</span>`).join(I.chev);
   const r0 = rides[0]; const t0 = r0 && w.trips[r0.trip];
   const p0 = r0 ? platformAt(t0, r0.from) : '';
   const where = r0 ? `ab ${esc(nm(r0.from))}${p0 ? ` <span class="plat">${esc(platLabel(D.routes[t0.r], p0))}</span>` : ''}` : '';
@@ -614,19 +620,31 @@ function viewJourney(k) {
     } else if (prev && prev.walk && j.legs[i - 2] && !j.legs[i - 2].walk) {
       parts.push(`<div class="step change"><div class="ico">${I.clock}</div><div class="grow"><b>Umsteigen</b> · ${Math.round((l.dep - j.legs[i - 2].arr) / 60)} min inkl. Fußweg</div></div>`);
     }
-    const t = w.trips[l.trip], r = D.routes[t.r];
-    const stops = tripStops(w, l.trip);
-    const a = stops.findIndex((s) => s.station === l.from && s.dep === l.dep);
-    const b = stops.findIndex((s, n) => n > a && s.station === l.to);
+    const chain = l.chain || [l.trip];
+    const t = w.trips[chain[0]], r = D.routes[t.r];
+    const tEnd = w.trips[chain[chain.length - 1]];
+    // Halte über alle Fahrten der Kette (bei „sitzen bleiben“ wechselt nur die Liniennummer)
+    let stops = [];
+    chain.forEach((ti, n) => {
+      let s = tripStops(w, ti).map((x) => ({ ...x, ti }));
+      if (n === 0) { const a0 = s.findIndex((x) => x.station === l.from && x.dep === l.dep); s = s.slice(Math.max(0, a0)); }
+      if (n > 0) { const lastS = stops[stops.length - 1]; if (lastS && s[0] && lastS.station === s[0].station) { s[0] = { ...s[0], arr: lastS.arr, switchTo: ti }; stops.pop(); } }
+      stops = stops.concat(s);
+    });
+    const a = 0;
+    const b = stops.findIndex((s, n) => n > a && s.station === l.to && s.ti === chain[chain.length - 1]);
     const mid = stops.slice(a + 1, b);
-    const dlA = delayFor(t, l.from), dlB = delayFor(t, l.to);
-    const pa = stops[a]?.plat || platformAt(t, l.from), pb = stops[b]?.plat || platformAt(t, l.to);
+    const dlA = delayFor(t, l.from), dlB = delayFor(tEnd, l.to);
+    const pa = stops[a]?.plat || platformAt(t, l.from), pb = stops[b]?.plat || platformAt(tEnd, l.to);
+    const switches = mid.filter((s) => s.switchTo !== undefined);
+    const seatNote = switches.map((s) => { const nr = D.routes[w.trips[s.switchTo].r]; return `<div class="seat-note">${NI.seat} In ${esc(nm(s.station))} wird der ${isRail(nr) ? 'Zug' : 'Bus'} zur Linie ${lineBadge(nr, 'sm')} → ${esc(w.trips[s.switchTo].h)}. <b>Sitzen bleiben.</b></div>`; }).join('');
     parts.push(`<div class="ride" style="${lineVars(r)}">
-      <div class="ride-h">${lineBadge(r)}<div class="grow"><div class="title">${isRail(r) ? 'Zug' : 'Bus'} ${esc(r.short)} → ${esc(t.h)}</div><div class="meta">${esc(r.long || '')}</div></div></div>
+      <div class="ride-h">${lineBadge(r)}<div class="grow"><div class="title">${isRail(r) ? 'Zug' : 'Bus'} ${esc(r.short)} → ${esc(tEnd.h)}</div><div class="meta">${esc(r.long || '')}</div></div></div>
+      ${seatNote}
       <div class="stopline end first"><div class="t">${hm(l.dep)}${dlA ? `<small style="color:var(--warn)">${hm(l.dep + dlA)}</small>` : ''}</div><div class="rail"><i></i></div>
         <div class="n"><b>${esc(nm(l.from))}</b>${pa ? `<span class="plat big">${esc(platLabel(r, pa))}</span>` : ''}<div class="meta">einsteigen ${delayBadge(dlA)}</div></div></div>
       ${mid.length ? `<details class="mid"><summary class="stopline"><div class="t"></div><div class="rail"></div><div class="n meta">${mid.length} Zwischenhalt${mid.length > 1 ? 'e' : ''} · ${durTxt(l.arr - l.dep)}</div></summary>
-        ${mid.map((s) => `<div class="stopline small"><div class="t">${hm(s.dep)}</div><div class="rail"><i></i></div><div class="n">${esc(nm(s.station))}</div></div>`).join('')}</details>`
+        ${mid.map((s) => `<div class="stopline small"><div class="t">${hm(s.dep)}</div><div class="rail"><i></i></div><div class="n">${esc(nm(s.station))}${s.switchTo !== undefined ? ` <span class="meta">· weiter als ${lineBadge(D.routes[w.trips[s.switchTo].r], 'sm')}</span>` : ''}</div></div>`).join('')}</details>`
         : `<div class="stopline"><div class="t"></div><div class="rail"></div><div class="n meta">ohne Zwischenhalt · ${durTxt(l.arr - l.dep)}</div></div>`}
       <div class="stopline end last"><div class="t">${hm(l.arr)}${dlB ? `<small style="color:var(--warn)">${hm(l.arr + dlB)}</small>` : ''}</div><div class="rail"><i></i></div>
         <div class="n"><b>${esc(nm(l.to))}</b>${pb ? `<span class="plat big">${esc(platLabel(r, pb))}</span>` : ''}<div class="meta">aussteigen</div></div></div>
@@ -736,6 +754,7 @@ const NI = {
   route: I.route, clock: I.clock, search: I.search, star: I.star, home: I.home,
   train: '<svg viewBox="0 0 24 24"><rect x="5.5" y="3.5" width="13" height="14" rx="3"/><path d="M5.5 11h13M9 21l1.5-3.5M15 21l-1.5-3.5"/><circle cx="9" cy="14.3" r=".9" fill="currentColor"/><circle cx="15" cy="14.3" r=".9" fill="currentColor"/></svg>',
   platform: '<svg viewBox="0 0 24 24"><path d="M6 21V5a2 2 0 0 1 2-2h8a2 2 0 0 1 2 2v16"/><path d="M10 8h4M12 8v6"/><path d="M4 21h16"/></svg>',
+  seat: '<svg viewBox="0 0 24 24"><path d="M7 3v9a2 2 0 0 0 2 2h7l2 6M7 14l-1 6M9 9h6"/></svg>',
   moon: '<svg viewBox="0 0 24 24"><path d="M20 14.5A8 8 0 1 1 9.5 4a6.5 6.5 0 0 0 10.5 10.5Z"/></svg>',
   calendar: '<svg viewBox="0 0 24 24"><rect x="3.5" y="5" width="17" height="15" rx="3"/><path d="M3.5 10h17M8 3v4M16 3v4"/></svg>',
   sparkle: '<svg viewBox="0 0 24 24"><path d="M12 3c.6 4.2 2.8 6.4 7 7-4.2.6-6.4 2.8-7 7-.6-4.2-2.8-6.4-7-7 4.2-.6 6.4-2.8 7-7Z"/><path d="M19 3v3M17.5 4.5h3"/></svg>',
@@ -746,7 +765,7 @@ async function showWhatsNew(force = false) {
   const seen = +localStorage.getItem(NEWS_KEY) || 0;
   if (!force && seen >= latest) return;
   let title, sub, items;
-  if (!seen && !force) { title = WELCOME.title; sub = 'Deine persönliche Öffi-App für Vorarlberg'; items = WELCOME.items; }
+  if (!seen && !force) { title = WELCOME.title; sub = 'Deine persönliche Bus- & Bahn-App für Vorarlberg'; items = WELCOME.items; }
   else {
     const news = force ? CHANGELOG.slice(0, 1) : CHANGELOG.filter((c) => c.version > seen);
     title = 'Was ist neu'; sub = news[0].title; items = news.flatMap((c) => c.items);

@@ -108,12 +108,19 @@ export async function getWindow(base = midnight()) {
         if (off === -1 && start + prof[prof.length - 1] < 0) continue;
         if (off === 1 && start > 6 * 3600 + DAY) continue;
         const ti = trips.length;
-        trips.push({ r: t[0], h: t[1], id: t[2], day: dk, pat, plat: (f.q && f.q[t[3]]) || null });
+        trips.push({ r: t[0], h: t[1], id: t[2], day: dk, pat, plat: (f.q && f.q[t[3]]) || null, nextId: t[6] || null, next: -1, prev: -1 });
         for (let k = 0; k < pat.length - 1; k++) {
           rows.push(pat[k], pat[k + 1], start + prof[2 * k + 1], start + prof[2 * k + 2], ti);
         }
       }
     }
+    // Weiterfahrten im selben Fahrzeug verknüpfen (gleicher Betriebstag)
+    const byId = new Map(trips.map((t, i) => [t.id + '|' + t.day, i]));
+    trips.forEach((t, i) => {
+      if (!t.nextId) return;
+      const j = byId.get(t.nextId + '|' + t.day);
+      if (j !== undefined && trips[j].prev === -1) { t.next = j; trips[j].prev = i; }
+    });
     // nach Abfahrt sortieren
     const n = rows.length / 5;
     const idx = new Uint32Array(n); for (let i = 0; i < n; i++) idx[i] = i;

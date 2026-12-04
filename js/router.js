@@ -72,9 +72,14 @@ function scan(w, origin, dest, t0) {
     if (dep > best) break;
     const a = c[i * 5], b = c[i * 5 + 1], arr = c[i * 5 + 3], trip = c[i * 5 + 4];
     if (T[trip] === -1) {
-      const ready = J[a] === null || (J[a] && J[a].walk) ? S[a] : S[a] + MIN_CHANGE;
-      if (ready > dep) continue;
-      T[trip] = i;
+      const pv = w.trips[trip].prev;
+      if (pv >= 0 && T[pv] !== -1) {
+        T[trip] = T[pv]; // gleiches Fahrzeug fährt unter neuer Liniennummer weiter → sitzen bleiben
+      } else {
+        const ready = J[a] === null || (J[a] && J[a].walk) ? S[a] : S[a] + MIN_CHANGE;
+        if (ready > dep) continue;
+        T[trip] = i;
+      }
     }
     if (arr < S[b]) {
       S[b] = arr; J[b] = { enter: T[trip], exit: i }; check(b);
@@ -95,7 +100,10 @@ function scan(w, origin, dest, t0) {
       cur = j.from;
     } else {
       const e = j.enter, x = j.exit;
-      legs.unshift({ trip: c[e * 5 + 4], from: c[e * 5], to: c[x * 5 + 1], dep: c[e * 5 + 2], arr: c[x * 5 + 3] });
+      // Kette der Fahrten, falls man sitzen bleibt (186 → 185 …)
+      const first = c[e * 5 + 4], last = c[x * 5 + 4]; const chain = [first];
+      for (let t = first, g = 0; t !== last && g < 10; g++) { t = w.trips[t].next; if (t < 0) break; chain.push(t); }
+      legs.unshift({ trip: first, chain, from: c[e * 5], to: c[x * 5 + 1], dep: c[e * 5 + 2], arr: c[x * 5 + 3] });
       cur = c[e * 5];
     }
   }
@@ -116,9 +124,17 @@ export async function findJourneys(from, to, base, t0, count = 5) {
   const w = await getWindow(base);
   if (w.missing) return { missing: true, list: [] };
   const list = []; let t = t0; const seen = new Set();
+  const firstDep = (lg) => { const r = lg.find((l) => !l.walk); return r ? r.dep - (lg[0].walk ? lg[0].arr - lg[0].dep : 0) : lg[0].dep; };
   for (let k = 0; k < count * 2 && list.length < count; k++) {
-    const legs = scan(w, from, to, t);
+    let legs = scan(w, from, to, t);
     if (!legs || !legs.length) break;
+    // Gleiche Ankunft auch später erreichbar? Dann die spätere Abfahrt nehmen (vermeidet Umwege/Warten)
+    for (let g = 0; g < 6; g++) {
+      const arr0 = legs[legs.length - 1].arr;
+      const alt = scan(w, from, to, firstDep(legs) + 60);
+      if (!alt || alt[alt.length - 1].arr !== arr0 || !alt.some((l) => !l.walk)) break;
+      legs = alt;
+    }
     const rides = legs.filter((l) => !l.walk);
     if (!rides.length) break; // nur Fußweg
     const dep = legs[0].dep, arr = legs[legs.length - 1].arr;
