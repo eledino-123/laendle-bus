@@ -75,6 +75,24 @@ function toast(msg) {
   clearTimeout(toast._t); toast._t = setTimeout(() => t.classList.remove('show'), 1800);
 }
 function haptic() { if (settings.haptics) navigator.vibrate?.(8); }
+/**
+ * Hintergrund sperren, solange ein Fenster offen ist (iOS scrollt sonst die Seite dahinter mit).
+ * Die Seite wird fixiert und beim Schließen an dieselbe Stelle zurückgesetzt.
+ */
+let scrollLocked = false, lockedY = 0;
+const overlayOpen = () => !!document.querySelector('.news-root:not(.out)') || !!document.querySelector('#sheet-root .sheet:not(.out)');
+function lockScroll() {
+  if (scrollLocked) return;
+  scrollLocked = true; lockedY = window.scrollY;
+  Object.assign(document.body.style, { position: 'fixed', top: `-${lockedY}px`, left: '0', right: '0', overflow: 'hidden' });
+}
+/** Gibt nur frei, wenn wirklich kein Fenster mehr offen ist – so kann die Seite nie „festhängen“ */
+function unlockScroll() {
+  if (!scrollLocked || overlayOpen()) return;
+  scrollLocked = false;
+  Object.assign(document.body.style, { position: '', top: '', left: '', right: '', overflow: '' });
+  window.scrollTo(0, lockedY);
+}
 /** Tageszeit-Gruß für die Startseite */
 function greetingText() {
   const h = new Date().getHours();
@@ -125,7 +143,7 @@ async function geoGranted() {
  */
 function openPicker(title, { here = false } = {}) {
   return new Promise((resolve) => {
-    const root = $('#sheet-root');
+    const root = $('#sheet-root'); lockScroll();
     root.innerHTML = `<div class="sheet-bg"></div>
       <div class="sheet card"><div class="grab"></div>
         <div class="top"><h1 class="sm">${esc(title)}</h1><button class="icon-btn" data-close aria-label="Schließen"><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6 6 18"/></svg></button></div>
@@ -134,7 +152,7 @@ function openPicker(title, { here = false } = {}) {
     const input = $('input', root), body = $('.body', root);
     const close = (val) => {
       $('.sheet', root).classList.add('out'); $('.sheet-bg', root).classList.add('out');
-      setTimeout(() => { root.innerHTML = ''; }, 260);
+      setTimeout(() => { root.innerHTML = ''; unlockScroll(); }, 260);
       resolve(val);
     };
     $('.sheet-bg', root).onclick = () => close(null);
@@ -189,7 +207,7 @@ function openPicker(title, { here = false } = {}) {
  */
 function openTimePicker(current) {
   return new Promise((resolve) => {
-    const root = $('#sheet-root');
+    const root = $('#sheet-root'); lockScroll();
     const today = midnight();
     let dayOff = Math.max(0, Math.round((midnight(current) - today) / 864e5));
     const hhmm = `${String(current.getHours()).padStart(2, '0')}:${String(current.getMinutes()).padStart(2, '0')}`;
@@ -213,7 +231,7 @@ function openTimePicker(current) {
         </div></div>`;
     const close = (val) => {
       $('.sheet', root).classList.add('out'); $('.sheet-bg', root).classList.add('out');
-      setTimeout(() => { root.innerHTML = ''; }, 260);
+      setTimeout(() => { root.innerHTML = ''; unlockScroll(); }, 260);
       resolve(val);
     };
     const input = $('[data-time]', root);
@@ -978,10 +996,10 @@ async function showWhatsNew(force = false) {
       <div class="news-list">${items.map(([ic, h, txt], i) => `<div class="news-item" style="--i:${i}"><span class="ico">${NI[ic] || NI.sparkle}</span><div><b>${esc(h)}</b><div class="meta">${esc(txt)}</div></div></div>`).join('')}</div>
       <button class="btn" data-ok style="--i:${items.length}">Los geht’s</button>
     </div>`;
-  document.body.appendChild(root);
+  document.body.appendChild(root); lockScroll();
   const close = () => {
     haptic(); markSeen();
-    root.classList.add('out'); setTimeout(() => root.remove(), 380);
+    root.classList.add('out'); setTimeout(() => { root.remove(); unlockScroll(); }, 380);
   };
   $('[data-ok]', root).onclick = close;
   $('.news-bg', root).onclick = close;
@@ -991,6 +1009,7 @@ async function showWhatsNew(force = false) {
 async function route() {
   clearTimers(); view.onclick = null; view.oninput = null; view._click = null;
   view.classList.remove('static'); // Einblend-Animation nur beim Seitenwechsel, nicht beim Neuzeichnen
+  unlockScroll(); // Sicherheitsnetz: nach einem Seitenwechsel ohne offenes Fenster nie gesperrt bleiben
   const [path, qs] = (location.hash.slice(1) || '/').split('?');
   const parts = path.split('/').filter(Boolean);
   const params = new URLSearchParams(qs || '');

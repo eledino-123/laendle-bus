@@ -6,6 +6,14 @@
 
 export const CHANGELOG = [
   {
+    version: 11,
+    date: '2026-12-04',
+    title: 'Fenster scrollen richtig',
+    items: [
+      ['sparkle', 'Nur das Fenster scrollt', 'Bei „Was ist neu“, der Suche und der Zeitauswahl bleibt der Hintergrund jetzt stehen – du scrollst nur im offenen Fenster, bis du es schließt.'],
+    ],
+  },
+  {
     version: 10,
     date: '2026-12-04',
     title: 'Großes Design-Update',

@@ -447,7 +447,8 @@ details.mid[open] summary .n { color: var(--muted); }
 .quick-times .chip { height: 36px; padding: 0 12px; font-size: .86rem; }
 .time-input::-webkit-calendar-picker-indicator { display: none; }
 .sheet .grab { width: 40px; height: 5px; border-radius: 3px; background: var(--faint); margin: 2px auto 10px; flex: none; }
-.sheet .body { overflow-y: auto; flex: 1; padding: 10px 0 calc(var(--safe-b) + 20px); display: flex; flex-direction: column; gap: var(--gap); }
+.sheet-bg { touch-action: none; }
+.sheet .body { overflow-y: auto; overscroll-behavior: contain; -webkit-overflow-scrolling: touch; flex: 1; padding: 10px 0 calc(var(--safe-b) + 20px); display: flex; flex-direction: column; gap: var(--gap); }
 .sheet.out { animation: sheet-out .28s var(--ease) forwards; }
 .sheet-bg.out { animation: fade .28s reverse forwards; }
 @keyframes sheet-in { from { transform: translateY(100%); } }
@@ -538,10 +539,16 @@ details.mid[open] summary .n { color: var(--muted); }
 @keyframes grow { from { transform: scaleX(0); } }
 
 /* ============ Was ist neu ============ */
-.news-root { position: fixed; inset: 0; z-index: 80; display: grid; place-items: center; padding: 20px; }
-.news-bg { position: absolute; inset: 0; background: rgba(0,0,0,.35); -webkit-backdrop-filter: blur(6px); backdrop-filter: blur(6px); animation: fade .4s; }
+.news-root {
+  position: fixed; inset: 0; z-index: 80; display: grid; place-items: center;
+  padding: calc(var(--safe-t) + 16px) 20px calc(var(--safe-b) + 16px);
+}
+.news-bg { position: absolute; inset: 0; background: rgba(0,0,0,.35); -webkit-backdrop-filter: blur(6px); backdrop-filter: blur(6px); animation: fade .4s; touch-action: none; /* Wischen auf dem Hintergrund bewegt nichts */ }
 .news {
-  position: relative; width: min(420px, 100%); max-height: calc(100dvh - 40px); overflow-y: auto; overflow-x: hidden;
+  position: relative; width: min(420px, 100%);
+  max-height: calc(100dvh - var(--safe-t) - var(--safe-b) - 32px);
+  overflow-y: auto; overflow-x: hidden;
+  overscroll-behavior: contain; -webkit-overflow-scrolling: touch; touch-action: pan-y; /* nur das Fenster scrollt */
   padding: 28px 22px 22px; border-radius: 30px !important; text-align: center;
   animation: news-in .7s var(--spring) both;
 }
