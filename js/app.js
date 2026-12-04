@@ -662,6 +662,14 @@ function journeyCard(j, k, names) {
     <div class="row1"><div class="times num">${j.dayOff > 0 ? `<span class="day-chip">${esc(dayWord(j.dayOff))}</span>` : ''}${hm(j.dep)} – ${hm(j.arr)}${dayTag(j.arr)}</div><div class="dur">${durTxt(j.arr - j.dep)}</div></div>
     <div class="legs">${summary}<span style="margin-left:auto">${j.changes <= 0 ? 'direkt' : j.changes + ' Umstieg' + (j.changes > 1 ? 'e' : '')}</span></div>
     ${settings.journeyBar ? journeyBar(j) : ''}
+    ${(() => {
+      // Start an Adresse/Standort: wann muss ich losgehen?
+      const l0 = j.legs[0];
+      if (!l0.walk || l0.from !== -1 || !r0) return '';
+      const walkMin = Math.max(1, Math.round((l0.arr - l0.dep) / 60));
+      const buf = Math.round((r0.dep - l0.arr) / 60);
+      return `<div class="leave">${I.walk}<div><b>Losgehen ${hm(l0.dep)}</b>${names.today ? ' ' + relTxtShort(abs(l0.dep)) : ''}<div class="meta">${walkMin} min zu Fuß${buf > 0 ? ` + ${buf} min Puffer` : ''}</div></div></div>`;
+    })()}
     <div class="legs">${names.today ? (firstDl !== null ? `<span class="live"></span>` : '') + `${hm(r0 ? r0.dep : j.dep)} ${relTxtShort(abs(r0 ? r0.dep : j.dep) + (firstDl || 0))} ` : ''}${where} ${delayBadge(firstDl)}</div>
   </a>`;
 }
@@ -735,6 +743,14 @@ function viewJourney(k) {
     const prev = j.legs[i - 1];
     if (l.walk) {
       const m = meters(l.from, l.to); const min = Math.max(1, Math.round((l.arr - l.dep) / 60));
+      const next = j.legs[i + 1];
+      if (i === 0 && l.from === -1 && next && !next.walk) {
+        // Start an Adresse: Losgeh-Zeit mit Puffer
+        const buf = Math.round((next.dep - l.arr) / 60);
+        parts.push(`<div class="step walk leave-step"><div class="ico">${I.walk}</div><div class="grow"><b>Losgehen um ${hm(l.dep)}</b> ${names.today ? relTxtShort(l.dep + (j.absDep - j.dep)) : ''}
+          <div class="meta">${min} min zu Fuß${m ? ` (ca. ${fmtDist(m)})` : ''} von ${esc(nm(l.from))} zu ${esc(nm(l.to))} – du bist um ${hm(l.arr)} dort${buf > 0 ? `, ${buf} min bevor es losgeht` : ''}.</div></div></div>`);
+        return;
+      }
       parts.push(`<div class="step walk"><div class="ico">${I.walk}</div><div class="grow"><b>${min} min zu Fuß</b>${m ? ` · ca. ${fmtDist(m)}` : ''}<div class="meta">${esc(nm(l.from))} → ${esc(nm(l.to))}</div></div></div>`);
       return;
     }
@@ -763,12 +779,12 @@ function viewJourney(k) {
       <div class="ride-h">${lineBadge(r)}<div class="grow"><div class="title">${isRail(r) ? 'Zug' : 'Bus'} ${esc(r.short)} → ${esc(tEnd.h)}</div><div class="meta">${esc(r.long || '')}</div></div></div>
       ${seatNote}
       <div class="stopline end first"><div class="t">${hm(l.dep)}${dlA ? `<small style="color:var(--warn)">${hm(l.dep + dlA)}</small>` : ''}</div><div class="rail"><i></i></div>
-        <div class="n"><b>${esc(nm(l.from))}</b>${pa ? `<span class="plat big">${esc(platLabel(r, pa))}</span>` : ''}<div class="meta">einsteigen ${delayBadge(dlA)}</div></div></div>
+        <div class="n"><b>${esc(nm(l.from))}</b>${pa ? `<span class="plat big">${esc(platLabel(r, pa))}</span>` : isRail(r) ? '<span class="plat unk">Gleis: siehe Anzeige</span>' : ''}<div class="meta">einsteigen ${delayBadge(dlA)}</div></div></div>
       ${mid.length ? `<details class="mid"><summary class="stopline"><div class="t"></div><div class="rail"></div><div class="n meta">${mid.length} Zwischenhalt${mid.length > 1 ? 'e' : ''} · ${durTxt(l.arr - l.dep)}</div></summary>
         ${mid.map((s) => `<div class="stopline small"><div class="t">${hm(s.dep)}</div><div class="rail"><i></i></div><div class="n">${esc(nm(s.station))}${s.switchTo !== undefined ? ` <span class="meta">· weiter als ${lineBadge(D.routes[w.trips[s.switchTo].r], 'sm')}</span>` : ''}</div></div>`).join('')}</details>`
         : `<div class="stopline"><div class="t"></div><div class="rail"></div><div class="n meta">ohne Zwischenhalt · ${durTxt(l.arr - l.dep)}</div></div>`}
       <div class="stopline end last"><div class="t">${hm(l.arr)}${dlB ? `<small style="color:var(--warn)">${hm(l.arr + dlB)}</small>` : ''}</div><div class="rail"><i></i></div>
-        <div class="n"><b>${esc(nm(l.to))}</b>${pb ? `<span class="plat big">${esc(platLabel(r, pb))}</span>` : ''}<div class="meta">aussteigen</div></div></div>
+        <div class="n"><b>${esc(nm(l.to))}</b>${pb ? `<span class="plat big">${esc(platLabel(D.routes[tEnd.r], pb))}</span>` : isRail(D.routes[tEnd.r]) ? '<span class="plat unk">Gleis: siehe Anzeige</span>' : ''}<div class="meta">aussteigen</div></div></div>
       <a class="ride-link" href="#/trip/${w.base}/${l.trip}/${l.from}">Ganzer Fahrtverlauf ${I.chev}</a>
     </div>`);
   });
@@ -962,7 +978,7 @@ function viewNotFound() {
 // ============ „Was ist neu“ ============
 const NEWS_KEY = 'vbus.seenVersion';
 const NI = {
-  route: I.route, clock: I.clock, search: I.search, star: I.star, home: I.home,
+  route: I.route, clock: I.clock, search: I.search, star: I.star, home: I.home, walk: I.walk,
   train: '<svg viewBox="0 0 24 24"><rect x="5.5" y="3.5" width="13" height="14" rx="3"/><path d="M5.5 11h13M9 21l1.5-3.5M15 21l-1.5-3.5"/><circle cx="9" cy="14.3" r=".9" fill="currentColor"/><circle cx="15" cy="14.3" r=".9" fill="currentColor"/></svg>',
   platform: '<svg viewBox="0 0 24 24"><path d="M6 21V5a2 2 0 0 1 2-2h8a2 2 0 0 1 2 2v16"/><path d="M10 8h4M12 8v6"/><path d="M4 21h16"/></svg>',
   seat: '<svg viewBox="0 0 24 24"><path d="M7 3v9a2 2 0 0 0 2 2h7l2 6M7 14l-1 6M9 9h6"/></svg>',
@@ -980,12 +996,19 @@ async function showWhatsNew(force = false) {
   const markSeen = () => { localStorage.setItem(NEWS_KEY, String(latest)); localStorage.setItem(NEWS_KEY + '.hash', latestHash); };
   if (!force && seen > latest) { markSeen(); return; }
   if (!force && seen === latest && !changedLatest) return;
-  let title, sub, items;
-  if (!seen && !force) { title = WELCOME.title; sub = 'Deine persönliche Bus- & Bahn-App für Vorarlberg'; items = WELCOME.items; }
-  else {
-    const news = force || changedLatest ? CHANGELOG.slice(0, 1) : CHANGELOG.filter((c) => c.version > seen);
-    title = 'Was ist neu'; sub = news[0].title; items = news.flatMap((c) => c.items);
+  // Gruppen: ein Abschnitt pro Update. Wer länger nicht da war, sieht alle Updates seit dem letzten Besuch.
+  let title, sub, groups;
+  if (!seen && !force) {
+    title = WELCOME.title; sub = 'Deine persönliche Bus- & Bahn-App für Vorarlberg';
+    groups = [{ items: WELCOME.items }];
+  } else {
+    const news = force ? CHANGELOG.slice(0, 6) : changedLatest ? CHANGELOG.slice(0, 1) : CHANGELOG.filter((c) => c.version > seen);
+    title = 'Was ist neu';
+    sub = force ? 'Die letzten Updates' : news.length > 1 ? `${news.length} Updates seit deinem letzten Besuch` : news[0].title;
+    const fmtD = (d) => new Date(d + 'T12:00').toLocaleDateString('de-AT', { day: 'numeric', month: 'long' });
+    groups = news.map((c) => ({ head: news.length > 1 ? `<span class="news-v">Update ${c.version}</span><span class="news-vt">${esc(c.title)}</span><span class="news-vd">${esc(fmtD(c.date))}</span>` : '', items: c.items }));
   }
+  let n = 0; const stag = () => Math.min(n++, 10); // Animation gestaffelt, aber nicht ewig
   const root = document.createElement('div');
   root.className = 'news-root';
   root.innerHTML = `<div class="news-bg"></div>
@@ -993,8 +1016,9 @@ async function showWhatsNew(force = false) {
       <div class="news-glow"></div>
       <div class="news-badge">${NI.sparkle}</div>
       <h2>${esc(title)}</h2><p class="news-sub">${esc(sub)}</p>
-      <div class="news-list">${items.map(([ic, h, txt], i) => `<div class="news-item" style="--i:${i}"><span class="ico">${NI[ic] || NI.sparkle}</span><div><b>${esc(h)}</b><div class="meta">${esc(txt)}</div></div></div>`).join('')}</div>
-      <button class="btn" data-ok style="--i:${items.length}">Los geht’s</button>
+      <div class="news-list">${groups.map((g) => (g.head ? `<div class="news-head" style="--i:${stag()}">${g.head}</div>` : '') +
+        g.items.map(([ic, h, txt]) => `<div class="news-item" style="--i:${stag()}"><span class="ico">${NI[ic] || NI.sparkle}</span><div><b>${esc(h)}</b><div class="meta">${esc(txt)}</div></div></div>`).join('')).join('')}</div>
+      <button class="btn" data-ok style="--i:${stag()}">Los geht’s</button>
     </div>`;
   document.body.appendChild(root); lockScroll();
   const close = () => {

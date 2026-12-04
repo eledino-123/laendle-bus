@@ -6,6 +6,7 @@ const MIN_CHANGE = 120;      // Umstiegszeit an derselben Station (s)
 const WALK_MAX = 400;        // max. Umsteige-Fußweg zwischen Stationen (m)
 const WALK_SPEED = 1.1;      // m/s inkl. Umweg
 const ACCESS_MAX = 1200;     // max. Fußweg von/zu einer Adresse (m)
+const START_BUFFER = 120;   // so früh vor der Abfahrt an der Haltestelle sein (Puffer beim Losgehen)
 const WALK_TO_DEST_PENALTY = 180; // zur Ziel-Haltestelle laufen statt sitzen bleiben: erst ab 3 min Ersparnis
 
 let grid = null; const CELL = 0.005;
@@ -113,7 +114,7 @@ function scanFast(w, origin, dest, t0) {
   if (dest.station === undefined) legs.push({ walk: true, from: bestSt, to: -2, dep: S[bestSt], arr: S[bestSt] + eg });
   // Fußweg am Anfang an die erste Abfahrt schieben
   if (legs.length > 1 && legs[0].walk) {
-    const d = legs[0].arr - legs[0].dep; legs[0].arr = legs[1].dep - 60; legs[0].dep = legs[0].arr - d;
+    const d = legs[0].arr - legs[0].dep; legs[0].arr = legs[1].dep - START_BUFFER; legs[0].dep = legs[0].arr - d;
   }
   return legs;
 }
@@ -189,7 +190,7 @@ function scanK(w, origin, dest, t0, K) {
   const eg = egress.get(bestSt);
   if (dest.station === undefined) legs.push({ walk: true, from: bestSt, to: -2, dep: rounds[bestR].S[bestSt], arr: rounds[bestR].S[bestSt] + eg });
   if (legs.length > 1 && legs[0].walk) {
-    const d = legs[0].arr - legs[0].dep; legs[0].arr = legs[1].dep - 60; legs[0].dep = legs[0].arr - d;
+    const d = legs[0].arr - legs[0].dep; legs[0].arr = legs[1].dep - START_BUFFER; legs[0].dep = legs[0].arr - d;
   }
   return legs;
 }

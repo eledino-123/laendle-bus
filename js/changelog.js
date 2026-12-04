@@ -6,6 +6,16 @@
 
 export const CHANGELOG = [
   {
+    version: 12,
+    date: '2026-12-04',
+    title: 'Losgehen & mehr Überblick',
+    items: [
+      ['walk', 'Wann muss ich los?', 'Startest du an einer Adresse oder deinem Standort, zeigt die App, wann du losgehen musst – mit Gehzeit und 2 Minuten Puffer an der Haltestelle.'],
+      ['sparkle', 'Alles seit deinem letzten Besuch', 'Warst du länger nicht in der App, siehst du hier alle Updates seitdem – sauber nach Update gegliedert.'],
+      ['platform', 'Gleis-Hinweis bei Zügen', 'Wo die Bahn-Daten kein Gleis enthalten (z. B. Bregenz Bahnhof), steht „Gleis: siehe Anzeige“.'],
+    ],
+  },
+  {
     version: 11,
     date: '2026-12-04',
     title: 'Fenster scrollen richtig',
