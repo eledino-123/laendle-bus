@@ -4,7 +4,7 @@
 // Ausgabe:
 //   meta     { generated, from, to, days: { "YYYYMMDD": dayKey }, demo, source }
 //   stations { s: [[name, lat, lon, key]], r: [[route_id, short, long, color, textColor, type]] }
-//   dayFiles { dayKey: { v: 2, p: [[stationIdx…]], o: [[arr0, dep0, arr1, dep1…]],
+//   dayFiles { dayKey: { v: 2, p: [[stationIdx…]], q: [[Steig…] | 0], o: [[arr0, dep0, arr1, dep1…]],
 //                        t: [[routeIdx, headsign, gtfsTripId, patternIdx, profileIdx, startSec]] } }
 //   stopMap  { gtfs_stop_id: stationIdx }   (für GTFS-Realtime)
 
@@ -94,9 +94,16 @@ export function buildFromGTFS(files, opts) {
     }
     return idx;
   };
+  const stopPlat = {}; // stop_id → Steig/Gleis (falls angegeben)
+  const bb = opts.bbox; // optional [minLat, minLon, maxLat, maxLon] – z. B. für österreichweite Bahndaten
   for (const [id, s] of rawStops) {
     const lt = s.location_type || '0';
     if (lt !== '0' && lt !== '') continue; // nur Halteplätze
+    if (bb) {
+      const la = parseFloat(s.stop_lat), lo = parseFloat(s.stop_lon);
+      if (!(la >= bb[0] && la <= bb[2] && lo >= bb[1] && lo <= bb[3])) continue;
+    }
+    if (s.platform_code && s.platform_code.trim()) stopPlat[id] = s.platform_code.trim();
     let name = (s.stop_name || '').trim();
     let key;
     const parent = s.parent_station && rawStops.get(s.parent_station);
@@ -132,6 +139,9 @@ export function buildFromGTFS(files, opts) {
     ]);
   });
   log(`Linien: ${routes.length}`);
+  // Ebene: Bahn-Feeds (überwiegend route_type 2 / 100–117) gelten zusätzlich zu Bus-Feeds
+  const railN = routes.filter((r) => r[5] === 2 || (r[5] >= 100 && r[5] <= 117)).length;
+  const layer = opts.layer || (railN > routes.length / 2 ? 'bahn' : 'bus');
 
   // ---------- Kalender ----------
   const dates = [];
@@ -168,7 +178,7 @@ export function buildFromGTFS(files, opts) {
     const t = trips.get(r.trip_id); if (!t) return;
     const si = stopMap[r.stop_id]; if (si === undefined) return;
     const arr = toSec(r.arrival_time), dep = toSec(r.departure_time);
-    t.st.push([+r.stop_sequence, arr < 0 ? dep : arr, dep < 0 ? arr : dep, si]);
+    t.st.push([+r.stop_sequence, arr < 0 ? dep : arr, dep < 0 ? arr : dep, si, stopPlat[r.stop_id] || '']);
     nST++;
   });
   log(`Fahrplanzeiten: ${nST}`);
@@ -180,7 +190,7 @@ export function buildFromGTFS(files, opts) {
     for (const x of t.st) {
       if (x[1] < 0 && x[2] < 0) continue; // zeitlose Halte überspringen
       const last = st[st.length - 1];
-      if (last && last[3] === x[3]) { last[2] = x[2]; continue; } // gleicher Halt, anderer Steig
+      if (last && last[3] === x[3]) { last[2] = x[2]; if (x[4]) last[4] = x[4]; continue; } // gleicher Halt, anderer Steig
       st.push(x);
     }
     t.st = null;
@@ -188,12 +198,13 @@ export function buildFromGTFS(files, opts) {
     t.ok = true;
     t.start = st[0][2];
     t.pat = st.map((x) => x[3]).join(',');
+    if (st.some((x) => x[4])) t.pat += '#' + st.map((x) => x[4]).join('|');
     t.prof = st.map((x) => (x[1] - t.start) + ',' + (x[2] - t.start)).join(',');
     if (!t.h) t.h = stations[st[st.length - 1][3]].name;
   }
 
   // ---------- Tagestypen ----------
-  const meta = { generated: new Date().toISOString(), from: dates[0], to: dates[dates.length - 1], days: {}, demo: !!opts.demo, source: opts.source || '' };
+  const meta = { generated: new Date().toISOString(), from: dates[0], to: dates[dates.length - 1], days: {}, demo: !!opts.demo, source: opts.source || '', layer };
   // Gültigkeit laut Feed: außerhalb davon zeigt die App nichts an (Lizenzbedingung)
   if (files['feed_info.txt']) {
     parseCSV(files['feed_info.txt'], (r) => {
@@ -215,15 +226,22 @@ export function buildFromGTFS(files, opts) {
       const set = active.get(k);
       // Format v2: p = Stationsfolgen, o = Zeitprofile [ank0,ab0,ank1,ab1,…],
       //            t = [Linie, Ziel, gtfs_trip_id, Muster, Profil, Startzeit]
-      const pIdx = new Map(), oIdx = new Map(), p = [], o = [], tList = [];
+      // q = Steige je Muster (nur wenn bekannt; Index wie p)
+      const pIdx = new Map(), oIdx = new Map(), p = [], q = [], o = [], tList = [];
       for (const [id, t] of trips) {
         if (!t.ok || !set.has(t.s)) continue;
-        let pi = pIdx.get(t.pat); if (pi === undefined) { pi = p.length; pIdx.set(t.pat, pi); p.push(t.pat.split(',').map(Number)); }
+        let pi = pIdx.get(t.pat);
+        if (pi === undefined) {
+          pi = p.length; pIdx.set(t.pat, pi);
+          const [sts, pls] = t.pat.split('#');
+          p.push(sts.split(',').map(Number));
+          q.push(pls ? pls.split('|') : 0);
+        }
         let oi = oIdx.get(t.prof); if (oi === undefined) { oi = o.length; oIdx.set(t.prof, oi); o.push(t.prof.split(',').map(Number)); }
         tList.push([t.r, t.h, id, pi, oi, t.start]);
       }
       tList.sort((a, b) => a[5] - b[5]);
-      dayFiles[key] = { v: 2, p, o, t: tList };
+      dayFiles[key] = { v: 2, p, q, o, t: tList };
       log(`Tagestyp ${key}: ${tList.length} Fahrten, ${p.length} Muster, ${o.length} Zeitprofile`);
     }
     meta.days[k] = key;
@@ -262,26 +280,44 @@ export function mergeBuilds(outs) {
     for (const [id, i] of Object.entries(o.stopMap)) if (stopMap[id] === undefined) stopMap[id] = sm[i];
     return { sm, rm };
   });
-  outs.forEach((o, n) => {
-    const { sm, rm } = maps[n];
+  // Tagesdateien je Feed auf gemeinsame Indizes umschreiben
+  const remapped = outs.map((o, n) => {
+    const { sm, rm } = maps[n]; const files = {};
     for (const [k, f] of Object.entries(o.dayFiles)) {
-      if (dayFiles[k]) continue;
-      dayFiles[k] = { v: 2, p: f.p.map((pat) => pat.map((i) => sm[i])), o: f.o, t: f.t.map((t) => [rm[t[0]], t[1], t[2], t[3], t[4], t[5]]) };
+      files[k] = { p: f.p.map((pat) => pat.map((i) => sm[i])), q: f.q || f.p.map(() => 0), o: f.o, t: f.t.map((t) => [rm[t[0]], t[1], t[2], t[3], t[4], t[5]]) };
     }
+    return files;
   });
+  const covers = (o, d) => (!o.meta.feedStart || d >= o.meta.feedStart) && (!o.meta.feedEnd || d <= o.meta.feedEnd) && o.meta.days[d];
   const base = outs[0].meta;
-  const meta = { ...base, days: {}, feeds: outs.map((o) => ({ start: o.meta.feedStart, end: o.meta.feedEnd, version: o.meta.feedVersion })) };
-  meta.feedStart = outs.map((o) => o.meta.feedStart).filter(Boolean).sort()[0];
-  meta.feedEnd = outs.map((o) => o.meta.feedEnd).filter(Boolean).sort().pop();
+  const meta = { ...base, days: {}, feeds: outs.map((o) => ({ layer: o.meta.layer, start: o.meta.feedStart, end: o.meta.feedEnd, version: o.meta.feedVersion })) };
+  // Gültigkeit der App = Bus-Ebene (sonst alle)
+  const main = outs.filter((o) => o.meta.layer !== 'bahn').length ? outs.filter((o) => o.meta.layer !== 'bahn') : outs;
+  meta.feedStart = main.map((o) => o.meta.feedStart).filter(Boolean).sort()[0];
+  meta.feedEnd = main.map((o) => o.meta.feedEnd).filter(Boolean).sort().pop();
   meta.from = outs.map((o) => o.meta.from).sort()[0];
   meta.to = outs.map((o) => o.meta.to).sort().pop();
+  const layers = [...new Set(outs.map((o) => o.meta.layer || 'bus'))];
   const allDays = [...new Set(outs.flatMap((o) => Object.keys(o.meta.days)))].sort();
   for (const d of allDays) {
-    const o = outs.find((x) => (!x.meta.feedStart || d >= x.meta.feedStart) && (!x.meta.feedEnd || d <= x.meta.feedEnd) && x.meta.days[d]);
-    meta.days[d] = o ? o.meta.days[d] : (outs.find((x) => x.meta.days[d]) || outs[0]).meta.days[d];
+    // je Ebene (Bus, Bahn) der gültige Feed; mehrere Ebenen werden kombiniert
+    const parts = [];
+    for (const L of layers) {
+      const n = outs.findIndex((o) => (o.meta.layer || 'bus') === L && covers(o, d));
+      if (n >= 0) parts.push([n, outs[n].meta.days[d]]);
+    }
+    const key = parts.length === 1 ? parts[0][1] : parts.length ? hash(parts.map(([n, k]) => n + ':' + k).join('+')) : 'leer';
+    meta.days[d] = key;
+    if (dayFiles[key]) continue;
+    if (!parts.length) { dayFiles[key] = { v: 2, p: [], q: [], o: [], t: [] }; continue; }
+    const f = { v: 2, p: [], q: [], o: [], t: [] };
+    for (const [n, k] of parts) {
+      const src = remapped[n][k]; const pOff = f.p.length, oOff = f.o.length;
+      f.p.push(...src.p); f.q.push(...src.q); f.o.push(...src.o);
+      for (const t of src.t) f.t.push([t[0], t[1], t[2], t[3] + pOff, t[4] + oOff, t[5]]);
+    }
+    f.t.sort((a, b) => a[5] - b[5]);
+    dayFiles[key] = f;
   }
-  // nur tatsächlich verwendete Tagesdateien behalten
-  const used = new Set(Object.values(meta.days));
-  for (const k of Object.keys(dayFiles)) if (!used.has(k)) delete dayFiles[k];
   return { meta, stations: { s: stations, r: routes }, dayFiles, stopMap };
 }

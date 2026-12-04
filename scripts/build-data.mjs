@@ -57,6 +57,8 @@ zips.forEach((zip, n) => {
   for (const f of ['stops.txt', 'routes.txt', 'trips.txt', 'stop_times.txt', 'calendar.txt', 'calendar_dates.txt', 'feed_info.txt']) files[f] = read(f);
   const out = buildFromGTFS(files, {
     start, days,
+    // Vorarlberg + Rand (Lindau, Buchs SG, St. Anton) – schneidet österreichweite Bahndaten zu
+    bbox: [46.80, 9.35, 47.70, 10.35],
     source: 'Datenquelle: Mobilitätsverbünde Österreich OG – data.mobilitaetsverbuende.at',
     log: (m) => console.log(m),
   });

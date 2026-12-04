@@ -108,7 +108,7 @@ export async function getWindow(base = midnight()) {
         if (off === -1 && start + prof[prof.length - 1] < 0) continue;
         if (off === 1 && start > 6 * 3600 + DAY) continue;
         const ti = trips.length;
-        trips.push({ r: t[0], h: t[1], id: t[2], day: dk });
+        trips.push({ r: t[0], h: t[1], id: t[2], day: dk, pat, plat: (f.q && f.q[t[3]]) || null });
         for (let k = 0; k < pat.length - 1; k++) {
           rows.push(pat[k], pat[k + 1], start + prof[2 * k + 1], start + prof[2 * k + 2], ti);
         }
@@ -158,14 +158,25 @@ export async function departures(stationIdx, { from = secOfDay() - 60, limit = 4
       const key = t.id + '|' + t.day + '|' + dep;
       if (seen.has(key)) continue;
       seen.add(key);
-      list.push({ ci: i, dep, tripIdx: w.c[i * 5 + 4], trip: t, route: D.routes[t.r], next: w.c[i * 5 + 1], base: w.base });
+      list.push({ ci: i, dep, tripIdx: w.c[i * 5 + 4], trip: t, route: D.routes[t.r], next: w.c[i * 5 + 1], base: w.base, plat: platformAt(t, stationIdx, w.c[i * 5 + 1]) });
     }
   }
   list.sort((a, b) => a.dep - b.dep);
   return { missing, list: list.slice(0, limit), w: w0 };
 }
 
-/** Halte einer Fahrt: [{station, arr, dep}] */
+/** Steig einer Fahrt an einer Station (optional: Station danach, falls die Fahrt eine Schleife fährt) */
+export function platformAt(trip, station, nextStation) {
+  if (!trip.plat) return '';
+  const p = trip.pat;
+  for (let k = 0; k < p.length; k++) {
+    if (p[k] === station && (nextStation === undefined || p[k + 1] === nextStation || k === p.length - 1)) return trip.plat[k] || '';
+  }
+  const k = p.indexOf(station);
+  return k >= 0 ? trip.plat[k] || '' : '';
+}
+
+/** Halte einer Fahrt: [{station, arr, dep, plat}] */
 export function tripStops(w, tripIdx) {
   const ids = [...(w.byTrip.get(tripIdx) || [])].sort((a, b) => w.c[a * 5 + 2] - w.c[b * 5 + 2] || w.c[a * 5 + 3] - w.c[b * 5 + 3]);
   const out = [];
@@ -175,6 +186,9 @@ export function tripStops(w, tripIdx) {
     else { out[out.length - 1].dep = dep; }
     out.push({ station: w.c[i * 5 + 1], arr: w.c[i * 5 + 3], dep: w.c[i * 5 + 3] });
   });
+  // Halte entsprechen 1:1 dem Muster der Fahrt → Steige direkt übernehmen
+  const t = w.trips[tripIdx];
+  if (t && t.plat && t.pat.length === out.length) out.forEach((s, k) => { s.plat = t.plat[k] || ''; });
   return out;
 }
 

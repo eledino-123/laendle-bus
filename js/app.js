@@ -1,4 +1,4 @@
-import { D, initData, searchStations, nearbyStations, departures, getWindow, tripStops, midnight, secOfDay, dataStatus } from './data.js';
+import { D, initData, searchStations, nearbyStations, departures, getWindow, tripStops, platformAt, midnight, secOfDay, dataStatus, distance } from './data.js';
 import { findJourneys, stationsAround } from './router.js';
 import { searchAddresses, isPlaceKey, parsePlaceKey } from './places.js';
 import { refreshRealtime, delayFor, isCancelled, rtState } from './realtime.js';
@@ -45,6 +45,9 @@ function lineVars(route) {
   if (!route || !route.color) return '';
   return `--lc:${route.color};--lt:${route.text && route.text !== '#' ? route.text : contrastText(route.color)}`;
 }
+const isRail = (route) => route && (route.type === 2 || (route.type >= 100 && route.type <= 117));
+/** „Steig A“ für Busse, „Gleis 3“ für Züge */
+const platLabel = (route, p) => (isRail(route) ? 'Gleis ' : 'Steig ') + p;
 const lineBadge = (route, cls = '') => `<span class="line ${cls}" style="${lineVars(route)}">${esc(route?.short || '?')}</span>`;
 
 const I = {
@@ -336,12 +339,13 @@ async function viewStation(idx) {
   let filter = null; let limit = 30;
   const isFav = () => favs.stations.includes(s.key);
   view.innerHTML = `
-    <div class="top"><a class="icon-btn card" href="#/" aria-label="Zurück">${I.back}</a><h1 class="sm">${esc(s.name)}</h1>
+    <div class="top"><button class="icon-btn card" data-back aria-label="Zurück">${I.back}</button><h1 class="sm">${esc(s.name)}</h1>
       <button class="icon-btn card ${isFav() ? 'on' : ''}" data-star aria-label="Favorit">${I.star}</button></div>
     ${dataStatus().notYet || dataStatus().stale ? dataBanner() : ''}
     <div class="chips" data-chips></div>
     <div class="card list" data-list><div class="skeleton"></div><div class="skeleton"></div><div class="skeleton"></div></div>
     <div class="hint" data-rt></div>`;
+  $('[data-back]').onclick = () => (history.length > 1 ? history.back() : (location.hash = '#/abfahrten'));
   $('[data-star]').onclick = (e) => {
     haptic(); const on = toggleFav('stations', s.key);
     e.currentTarget.classList.toggle('on', on); toast(on ? 'Zu Favoriten hinzugefügt' : 'Aus Favoriten entfernt');
@@ -372,7 +376,7 @@ async function viewStation(idx) {
       const canc = isCancelled(d.trip);
       rows.push(`<a class="item dep ${canc ? 'cancel' : ''}" href="#/trip/${d.base}/${d.tripIdx}/${idx}">
         ${lineBadge(d.route)}
-        <div class="grow"><div class="title">${esc(d.trip.h)}</div><div class="meta">${dl !== null ? '<span class="live"></span>' : ''}${canc ? 'Fällt aus' : 'nächster Halt ' + esc(D.stations[d.next]?.name || '')}</div></div>
+        <div class="grow"><div class="title">${esc(d.trip.h)}</div><div class="meta">${dl !== null ? '<span class="live"></span>' : ''}${d.plat ? `<span class="plat">${esc(platLabel(d.route, d.plat))}</span>` : ''}${canc ? 'Fällt aus' : 'nächster Halt ' + esc(D.stations[d.next]?.name || '')}</div></div>
         <div class="when"><div class="big num">${relTxt(real)}</div><div class="plan num">${dl ? `<s>${hm(d.dep)}</s> ` : hm(d.dep) + ' '}${delayBadge(dl)}</div></div></a>`);
     }
     box.innerHTML = rows.length ? rows.join('') + (list.length > limit ? '<button class="more" data-more>Weitere Abfahrten</button>' : '') : `<div class="empty"><b>Keine Abfahrten</b>Heute und morgen fährt hier nichts${filter !== null ? ' auf dieser Linie' : ''}.</div>`;
@@ -415,7 +419,7 @@ async function viewTrip(baseKey, tripIdx, fromIdx) {
       return `<a class="stop ${cls}" href="#/station/${st.station}">
         <div class="t">${hm(t)}${dl ? `<small style="color:var(--${dl >= 300 ? 'bad' : 'warn'})">${hm(t + dl)}</small>` : ''}</div>
         <div class="rail"><i></i></div>
-        <div class="n">${esc(D.stations[st.station].name)}</div><div class="go">${I.chev}</div></a>`;
+        <div class="n">${esc(D.stations[st.station].name)}${st.plat ? ` <span class="plat">${esc(platLabel(route, st.plat))}</span>` : ''}</div><div class="go">${I.chev}</div></a>`;
     }).join('');
     // Bus-Symbol zwischen zwei Halten
     if (cur >= 0 && cur < stops.length - 1) {
@@ -550,12 +554,8 @@ async function viewRoute(params) {
   const firstOff = list[0].dayOff;
   res.innerHTML = (firstOff > 0 && names.today
     ? `<div class="card banner">${I.clock}<div><b>Heute fährt nichts mehr.</b> Die nächsten Verbindungen gibt es ${firstOff === 1 ? 'morgen' : 'am ' + esc(dayWord(firstOff, true))}.</div></div>` : '') +
-    list.map((j, k) => journeyCard(j, k, names)).join('') + '<div class="hint">Umstiegszeit mind. 2 min · Fußwege zu Adressen bis 1,2 km</div>';
-  res.onclick = (e) => {
-    const c = e.target.closest('.journey'); if (!c || e.target.closest('a')) return;
-    haptic(); const k = +c.dataset.k; routeState.open = routeState.open === k ? -1 : k;
-    $$('.journey', res).forEach((x) => x.classList.toggle('open', +x.dataset.k === routeState.open));
-  };
+    list.map((j, k) => journeyCard(j, k, names)).join('') + '<div class="hint">Tippe auf eine Verbindung für Steige und alle Halte · Umstiegszeit mind. 2 min</div>';
+  routeState.results = { list, names, fromSpec, toSpec, title: `${A.name} → ${B.name}` };
 }
 /** Start/Ziel aus Schlüssel: Haltestelle, Adresse oder „Mein Standort“ */
 function endpoint(key) {
@@ -575,24 +575,71 @@ function journeyCard(j, k, names) {
   const abs = (s) => (j.absDep ?? j.dep) + (s - j.dep); // Sekunden relativ zu heute 0 Uhr
   const rides = j.legs.filter((l) => !l.walk);
   const firstDl = rides[0] ? delayFor(w.trips[rides[0].trip], rides[0].from) : null;
-  const summary = j.legs.map((l) => l.walk ? `${I.walk}${Math.round((l.arr - l.dep) / 60)}'` : lineBadge(D.routes[w.trips[l.trip].r], 'sm')).join(I.chev);
-  const detail = j.legs.map((l, i) => {
-    if (l.walk) return `<div class="leg walk"><div class="t">${hm(l.dep)}</div><div class="rail"><i style="border-color:var(--muted)"></i></div><div class="info"><div class="s">${esc(nm(l.from))}</div><div class="m">${I.walk} ${Math.max(1, Math.round((l.arr - l.dep) / 60))} min Fußweg${l.to >= 0 && i === 0 ? ' zu ' + esc(nm(l.to)) : ''}</div></div></div>`;
-    const t = w.trips[l.trip], r = D.routes[t.r];
-    const dl = delayFor(t, l.from);
-    const n = tripStops(w, l.trip); const a = n.findIndex((s) => s.station === l.from), b = n.findIndex((s) => s.station === l.to);
-    return `<div class="leg" style="${lineVars(r)}"><div class="t">${hm(l.dep)}</div><div class="rail"><i></i></div><div class="info">
-      <div class="s">${esc(D.stations[l.from].name)}</div>
-      <div class="m">${lineBadge(r, 'sm')}<a href="#/trip/${w.base}/${l.trip}/${l.from}" style="color:var(--accent);font-weight:600">→ ${esc(t.h)}</a> ${delayBadge(dl)}</div>
-      <div class="m">an ${hm(l.arr)} · ${Math.max(0, b - a - 1)} Zwischenhalte · ${durTxt(l.arr - l.dep)}</div></div></div>`;
-  }).join('');
-  const last = j.legs[j.legs.length - 1];
-  return `<div class="card journey pressable ${routeState.open === k ? 'open' : ''}" data-k="${k}">
+  const summary = j.legs.map((l) => l.walk ? `${I.walk}${Math.max(1, Math.round((l.arr - l.dep) / 60))}'` : lineBadge(D.routes[w.trips[l.trip].r], 'sm')).join(I.chev);
+  const r0 = rides[0]; const t0 = r0 && w.trips[r0.trip];
+  const p0 = r0 ? platformAt(t0, r0.from) : '';
+  const where = r0 ? `ab ${esc(nm(r0.from))}${p0 ? ` <span class="plat">${esc(platLabel(D.routes[t0.r], p0))}</span>` : ''}` : '';
+  return `<a class="card journey pressable" href="#/journey/${k}">
     <div class="row1"><div class="times num">${j.dayOff > 0 ? `<span class="day-chip">${esc(dayWord(j.dayOff))}</span>` : ''}${hm(j.dep)} – ${hm(j.arr)}${dayTag(j.arr)}</div><div class="dur">${durTxt(j.arr - j.dep)}</div></div>
     <div class="legs">${summary}<span style="margin-left:auto">${j.changes <= 0 ? 'direkt' : j.changes + ' Umstieg' + (j.changes > 1 ? 'e' : '')}</span></div>
-    ${!names.today ? '' : firstDl !== null ? `<div class="legs"><span class="live"></span>Abfahrt ${relTxt(abs(j.dep) + (firstDl || 0))} ${delayBadge(firstDl)}</div>` : `<div class="legs">Abfahrt ${relTxt(abs(j.dep))}</div>`}
-    <div class="detail">${detail}<div class="leg last"><div class="t">${hm(last.arr)}</div><div class="rail"><i style="background:var(--accent);border-color:var(--accent)"></i></div><div class="info"><div class="s">${esc(nm(last.to))}</div></div></div></div>
-  </div>`;
+    <div class="legs">${names.today ? (firstDl !== null ? `<span class="live"></span>` : '') + `${hm(r0 ? r0.dep : j.dep)} ${relTxtShort(abs(r0 ? r0.dep : j.dep) + (firstDl || 0))} ` : ''}${where} ${delayBadge(firstDl)}</div>
+  </a>`;
+}
+function relTxtShort(sec) {
+  const m = Math.round((sec - nowSec()) / 60);
+  if (m <= 0) return '· <b class="now">jetzt</b>';
+  return m < 60 ? `· in ${m} min` : '';
+}
+
+// ============ Ansicht: Verbindungsdetails ============
+function viewJourney(k) {
+  const R = routeState.results; const j = R && R.list[k];
+  if (!j) { location.replace('#/route'); return; }
+  const w = j.w; const names = R.names;
+  const nm = (i) => (i < 0 ? names[i] : D.stations[i].name);
+  const pos = (i) => (i === -1 ? R.fromSpec : i === -2 ? R.toSpec : D.stations[i]);
+  const meters = (a, b) => { const A = pos(a), B = pos(b); return A && B && A.lat !== undefined && B.lat !== undefined ? Math.round(distance(A.lat, A.lon, B.lat, B.lon) * 1.25 / 10) * 10 : null; };
+  const parts = [];
+  j.legs.forEach((l, i) => {
+    const prev = j.legs[i - 1];
+    if (l.walk) {
+      const m = meters(l.from, l.to); const min = Math.max(1, Math.round((l.arr - l.dep) / 60));
+      parts.push(`<div class="step walk"><div class="ico">${I.walk}</div><div class="grow"><b>${min} min zu Fuß</b>${m ? ` · ca. ${fmtDist(m)}` : ''}<div class="meta">${esc(nm(l.from))} → ${esc(nm(l.to))}</div></div></div>`);
+      return;
+    }
+    // Umstieg
+    if (prev && !prev.walk) {
+      const wait = Math.round((l.dep - prev.arr) / 60);
+      parts.push(`<div class="step change"><div class="ico">${I.clock}</div><div class="grow"><b>Umsteigen</b> · ${wait} min Zeit</div></div>`);
+    } else if (prev && prev.walk && j.legs[i - 2] && !j.legs[i - 2].walk) {
+      parts.push(`<div class="step change"><div class="ico">${I.clock}</div><div class="grow"><b>Umsteigen</b> · ${Math.round((l.dep - j.legs[i - 2].arr) / 60)} min inkl. Fußweg</div></div>`);
+    }
+    const t = w.trips[l.trip], r = D.routes[t.r];
+    const stops = tripStops(w, l.trip);
+    const a = stops.findIndex((s) => s.station === l.from && s.dep === l.dep);
+    const b = stops.findIndex((s, n) => n > a && s.station === l.to);
+    const mid = stops.slice(a + 1, b);
+    const dlA = delayFor(t, l.from), dlB = delayFor(t, l.to);
+    const pa = stops[a]?.plat || platformAt(t, l.from), pb = stops[b]?.plat || platformAt(t, l.to);
+    parts.push(`<div class="ride" style="${lineVars(r)}">
+      <div class="ride-h">${lineBadge(r)}<div class="grow"><div class="title">${isRail(r) ? 'Zug' : 'Bus'} ${esc(r.short)} → ${esc(t.h)}</div><div class="meta">${esc(r.long || '')}</div></div></div>
+      <div class="stopline end first"><div class="t">${hm(l.dep)}${dlA ? `<small style="color:var(--warn)">${hm(l.dep + dlA)}</small>` : ''}</div><div class="rail"><i></i></div>
+        <div class="n"><b>${esc(nm(l.from))}</b>${pa ? `<span class="plat big">${esc(platLabel(r, pa))}</span>` : ''}<div class="meta">einsteigen ${delayBadge(dlA)}</div></div></div>
+      ${mid.length ? `<details class="mid"><summary class="stopline"><div class="t"></div><div class="rail"></div><div class="n meta">${mid.length} Zwischenhalt${mid.length > 1 ? 'e' : ''} · ${durTxt(l.arr - l.dep)}</div></summary>
+        ${mid.map((s) => `<div class="stopline small"><div class="t">${hm(s.dep)}</div><div class="rail"><i></i></div><div class="n">${esc(nm(s.station))}</div></div>`).join('')}</details>`
+        : `<div class="stopline"><div class="t"></div><div class="rail"></div><div class="n meta">ohne Zwischenhalt · ${durTxt(l.arr - l.dep)}</div></div>`}
+      <div class="stopline end last"><div class="t">${hm(l.arr)}${dlB ? `<small style="color:var(--warn)">${hm(l.arr + dlB)}</small>` : ''}</div><div class="rail"><i></i></div>
+        <div class="n"><b>${esc(nm(l.to))}</b>${pb ? `<span class="plat big">${esc(platLabel(r, pb))}</span>` : ''}<div class="meta">aussteigen</div></div></div>
+      <a class="ride-link" href="#/trip/${w.base}/${l.trip}/${l.from}">Ganzer Fahrtverlauf ${I.chev}</a>
+    </div>`);
+  });
+  const day = j.dayOff > 0 ? `${dayWord(j.dayOff, true)}` : (names.today ? 'Heute' : '');
+  view.innerHTML = `
+    <div class="top"><button class="icon-btn card" data-back aria-label="Zurück">${I.back}</button><div style="flex:1;min-width:0"><div class="sub">${esc(day)}</div><h1 class="sm" style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${esc(R.title)}</h1></div></div>
+    <div class="card journey-sum"><div class="times num">${hm(j.dep)} – ${hm(j.arr)}</div><div class="meta">${durTxt(j.arr - j.dep)} · ${j.changes <= 0 ? 'direkt' : j.changes + ' Umstieg' + (j.changes > 1 ? 'e' : '')}</div></div>
+    <div class="card journey-steps">${parts.join('')}<div class="step goal"><div class="ico">${I.loc}</div><div class="grow"><b>Ankunft ${hm(j.arr)}</b><div class="meta">${esc(nm(j.legs[j.legs.length - 1].to))}</div></div></div></div>
+    <div class="hint">Steige werden angezeigt, wo der Fahrplan sie enthält (v. a. an Bahnhöfen).</div>`;
+  $('[data-back]').onclick = () => (history.length > 1 ? history.back() : (location.hash = '#/route'));
 }
 
 // ============ Ansicht: Einstellungen ============
@@ -635,6 +682,7 @@ function viewSettings() {
       ${D.stations.length} Haltestellen · ${D.routes.length} Linien · Stand ${new Date(st.generated).toLocaleDateString('de-AT')}${st.demo ? '' : `<br>${esc(D.meta.source || '')}<br>Lizenz: <a href="https://data.mobilitaetsverbuende.at/" target="_blank" rel="noopener" style="color:var(--accent)">Datenlizenz Mobilitätsverbünde Österreich</a>. Daten für die App umgewandelt (verändert). Keine Gewähr für Richtigkeit.`}</p>
     </div>
     <div class="card list">
+      <button class="item pressable" data-news style="width:100%;text-align:left"><span class="ico">${NI.sparkle}</span><div class="grow"><div class="title">Was ist neu</div></div></button>
       <button class="item pressable" data-clearfav style="width:100%;text-align:left"><span class="ico">${I.trash}</span><div class="grow"><div class="title">Favoriten löschen</div></div></button>
       <button class="item pressable" data-reset style="width:100%;text-align:left"><span class="ico">${I.swap}</span><div class="grow"><div class="title">Stil zurücksetzen</div></div></button>
     </div>
@@ -652,6 +700,7 @@ function viewSettings() {
     if (sw) { haptic(); setSetting('accent', sw.dataset.accent); $$('.swatch').forEach((x) => x.classList.toggle('on', x === sw)); return; }
     const t = e.target.closest('[data-sw]');
     if (t) { haptic(); const k = t.dataset.sw; setSetting(k, !settings[k]); t.classList.toggle('on', settings[k]); return; }
+    if (e.target.closest('[data-news]')) { showWhatsNew(true); return; }
     if (e.target.closest('[data-reset]')) { resetSettings(); viewSettings(); toast('Stil zurückgesetzt'); return; }
     if (e.target.closest('[data-clearfav]')) {
       if (confirm('Alle Favoriten und Wege löschen?')) { favs.stations = []; favs.lines = []; favs.routes = []; favs.recent = []; saveFavs(); toast('Favoriten gelöscht'); }
@@ -681,18 +730,60 @@ function viewNotFound() {
   view.innerHTML = `<div class="card empty" style="margin-top:40px"><b>Nicht gefunden</b>Diese Seite gibt es (heute) nicht.<br><br><a class="btn" href="#/">Zur Startseite</a></div>`;
 }
 
+// ============ „Was ist neu“ ============
+const NEWS_KEY = 'vbus.seenVersion';
+const NI = {
+  route: I.route, clock: I.clock, search: I.search, star: I.star, home: I.home,
+  train: '<svg viewBox="0 0 24 24"><rect x="5.5" y="3.5" width="13" height="14" rx="3"/><path d="M5.5 11h13M9 21l1.5-3.5M15 21l-1.5-3.5"/><circle cx="9" cy="14.3" r=".9" fill="currentColor"/><circle cx="15" cy="14.3" r=".9" fill="currentColor"/></svg>',
+  platform: '<svg viewBox="0 0 24 24"><path d="M6 21V5a2 2 0 0 1 2-2h8a2 2 0 0 1 2 2v16"/><path d="M10 8h4M12 8v6"/><path d="M4 21h16"/></svg>',
+  moon: '<svg viewBox="0 0 24 24"><path d="M20 14.5A8 8 0 1 1 9.5 4a6.5 6.5 0 0 0 10.5 10.5Z"/></svg>',
+  calendar: '<svg viewBox="0 0 24 24"><rect x="3.5" y="5" width="17" height="15" rx="3"/><path d="M3.5 10h17M8 3v4M16 3v4"/></svg>',
+  sparkle: '<svg viewBox="0 0 24 24"><path d="M12 3c.6 4.2 2.8 6.4 7 7-4.2.6-6.4 2.8-7 7-.6-4.2-2.8-6.4-7-7 4.2-.6 6.4-2.8 7-7Z"/><path d="M19 3v3M17.5 4.5h3"/></svg>',
+};
+async function showWhatsNew(force = false) {
+  const { CHANGELOG, WELCOME } = await import('./changelog.js');
+  const latest = CHANGELOG[0].version;
+  const seen = +localStorage.getItem(NEWS_KEY) || 0;
+  if (!force && seen >= latest) return;
+  let title, sub, items;
+  if (!seen && !force) { title = WELCOME.title; sub = 'Deine persönliche Öffi-App für Vorarlberg'; items = WELCOME.items; }
+  else {
+    const news = force ? CHANGELOG.slice(0, 1) : CHANGELOG.filter((c) => c.version > seen);
+    title = 'Was ist neu'; sub = news[0].title; items = news.flatMap((c) => c.items);
+  }
+  const root = document.createElement('div');
+  root.className = 'news-root';
+  root.innerHTML = `<div class="news-bg"></div>
+    <div class="news card" role="dialog" aria-modal="true" aria-label="${esc(title)}">
+      <div class="news-glow"></div>
+      <div class="news-badge">${NI.sparkle}</div>
+      <h2>${esc(title)}</h2><p class="news-sub">${esc(sub)}</p>
+      <div class="news-list">${items.map(([ic, h, txt], i) => `<div class="news-item" style="--i:${i}"><span class="ico">${NI[ic] || NI.sparkle}</span><div><b>${esc(h)}</b><div class="meta">${esc(txt)}</div></div></div>`).join('')}</div>
+      <button class="btn" data-ok style="--i:${items.length}">Los geht’s</button>
+    </div>`;
+  document.body.appendChild(root);
+  const close = () => {
+    haptic(); localStorage.setItem(NEWS_KEY, String(latest));
+    root.classList.add('out'); setTimeout(() => root.remove(), 380);
+  };
+  $('[data-ok]', root).onclick = close;
+  $('.news-bg', root).onclick = close;
+}
+
 // ============ Router ============
 async function route() {
   clearTimers(); view.onclick = null;
   const [path, qs] = (location.hash.slice(1) || '/').split('?');
   const parts = path.split('/').filter(Boolean);
   const params = new URLSearchParams(qs || '');
-  const tab = parts[0] === 'route' ? 'route' : parts[0] === 'settings' ? 'settings' : 'home';
+  const tab = !parts[0] || parts[0] === 'route' || parts[0] === 'journey' ? 'route' : parts[0] === 'settings' ? 'settings' : 'home';
   $$('.tabbar a').forEach((a) => a.classList.toggle('on', a.dataset.tab === tab));
   if (!D.ready) return;
   try {
     switch (parts[0]) {
-      case undefined: await viewHome(); break;
+      case undefined: await viewRoute(params); break; // Start = Route
+      case 'abfahrten': await viewHome(); break;
+      case 'journey': await viewJourney(+parts[1]); break;
       case 'station': await viewStation(+parts[1]); break;
       case 'trip': await viewTrip(parts[1], +parts[2], parts[3] !== undefined ? +parts[3] : undefined); break;
       case 'line': await viewLine(decodeURIComponent(parts[1])); break;
@@ -724,6 +815,7 @@ $('.tabbar').addEventListener('click', (e) => {
     return;
   }
   route();
+  setTimeout(() => showWhatsNew().catch(() => {}), 450);
   if ('serviceWorker' in navigator && location.protocol !== 'file:') {
     // Neue Version installiert → einmal neu laden, damit sie sofort aktiv ist
     const hadController = !!navigator.serviceWorker.controller;
