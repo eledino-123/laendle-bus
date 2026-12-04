@@ -26,7 +26,14 @@ function relTxt(sec) {
   const m = Math.round((sec - nowSec()) / 60);
   if (m <= 0) return '<span class="now">jetzt</span>';
   if (m < 60 && settings.countdown) return `${m}<small>min</small>`;
-  return hm(sec);
+  const day = Math.floor(sec / 86400);
+  return day > 0 ? `<small class="dayw">${dayWord(day)}</small>${hm(sec)}` : hm(sec);
+}
+/** „morgen“ / Wochentag für Tag-Versatz relativ zu heute */
+function dayWord(offset, long = false) {
+  if (offset === 1) return long ? 'Morgen' : 'morgen';
+  const d = new Date(); d.setDate(d.getDate() + offset);
+  return d.toLocaleDateString('de-AT', long ? { weekday: 'long', day: 'numeric', month: 'long' } : { weekday: 'short' });
 }
 function delayBadge(d) {
   if (d === null || d === undefined) return '';
@@ -155,6 +162,62 @@ function openPicker(title, { here = false } = {}) {
     setTimeout(() => input.focus(), 350);
   });
 }
+/**
+ * Abfahrtszeit wählen: Tag-Knöpfe + Uhrzeit. Übernommen wird erst mit „Übernehmen“,
+ * damit sich nichts schließt, während man am Rad dreht.
+ * Ergebnis: Date, null (= jetzt) oder undefined (abgebrochen).
+ */
+function openTimePicker(current) {
+  return new Promise((resolve) => {
+    const root = $('#sheet-root');
+    const today = midnight();
+    let dayOff = Math.max(0, Math.round((midnight(current) - today) / 864e5));
+    const hhmm = `${String(current.getHours()).padStart(2, '0')}:${String(current.getMinutes()).padStart(2, '0')}`;
+    const days = Array.from({ length: 7 }, (_, i) => {
+      const d = new Date(today); d.setDate(d.getDate() + i);
+      return [i, i === 0 ? 'Heute' : i === 1 ? 'Morgen' : d.toLocaleDateString('de-AT', { weekday: 'short', day: 'numeric', month: 'numeric' })];
+    });
+    root.innerHTML = `<div class="sheet-bg"></div>
+      <div class="sheet card sheet-sm"><div class="grab"></div>
+        <div class="top"><h1 class="sm">Abfahrt</h1><button class="icon-btn" data-close aria-label="Schließen"><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6 6 18"/></svg></button></div>
+        <div class="body">
+          <div class="chips" data-days>${days.map(([i, l]) => `<button class="chip card ${i === dayOff ? 'on' : ''}" data-day="${i}">${esc(l)}</button>`).join('')}</div>
+          <div class="time-row">
+            <button class="icon-btn card" data-step="-15" aria-label="15 Minuten früher">−</button>
+            <input class="time-input" type="time" value="${hhmm}" step="60" data-time>
+            <button class="icon-btn card" data-step="15" aria-label="15 Minuten später">+</button>
+          </div>
+          <button class="btn" data-ok>Übernehmen</button>
+          <button class="btn ghost" data-now>Jetzt</button>
+        </div></div>`;
+    const close = (val) => {
+      $('.sheet', root).classList.add('out'); $('.sheet-bg', root).classList.add('out');
+      setTimeout(() => { root.innerHTML = ''; }, 260);
+      resolve(val);
+    };
+    const input = $('[data-time]', root);
+    $('.sheet-bg', root).onclick = () => close(undefined);
+    $('[data-close]', root).onclick = () => close(undefined);
+    $('[data-days]', root).onclick = (e) => {
+      const b = e.target.closest('[data-day]'); if (!b) return; haptic();
+      dayOff = +b.dataset.day; $$('[data-day]', root).forEach((x) => x.classList.toggle('on', x === b));
+    };
+    root.querySelectorAll('[data-step]').forEach((b) => (b.onclick = () => {
+      haptic();
+      const [h, m] = (input.value || hhmm).split(':').map(Number);
+      let t = (h * 60 + m + +b.dataset.step + 1440) % 1440;
+      t = Math.round(t / 5) * 5 % 1440;
+      input.value = `${String(Math.floor(t / 60)).padStart(2, '0')}:${String(t % 60).padStart(2, '0')}`;
+    }));
+    $('[data-now]', root).onclick = () => { haptic(); close(null); };
+    $('[data-ok]', root).onclick = () => {
+      haptic();
+      const [h, m] = (input.value || hhmm).split(':').map(Number);
+      const d = new Date(today); d.setDate(d.getDate() + dayOff); d.setHours(h || 0, m || 0, 0, 0);
+      close(d);
+    };
+  });
+}
 function pushRecentPlace(key) {
   favs.recentPlaces = [key, ...(favs.recentPlaces || []).filter((k) => k !== key)].slice(0, 5);
   saveFavs();
@@ -226,7 +289,7 @@ async function viewHome() {
         (missing ? '<div class="hint">Keine Fahrplandaten für heute</div>' : list.length ? list
           .map((d) => { const dl = delayFor(d.trip, s.i); return { d, dl, real: d.dep + (dl || 0) }; })
           .filter((x) => x.real >= nowSec() - 30).sort((a, b) => a.real - b.real).slice(0, 4)
-          .map(({ d, dl, real }) => `<div class="mini">${lineBadge(d.route, 'sm')}<span class="h">${esc(d.trip.h)}</span>${delayBadge(dl)}<span class="t">${relTxt(real)}</span></div>`).join('') : '<div class="hint">Heute keine Abfahrten mehr</div>');
+          .map(({ d, dl, real }) => `<div class="mini">${lineBadge(d.route, 'sm')}<span class="h">${esc(d.trip.h)}</span>${delayBadge(dl)}<span class="t">${relTxt(real)}</span></div>`).join('') : '<div class="hint">Heute und morgen keine Abfahrten</div>');
     }
   };
   const fillNear = async () => {
@@ -295,17 +358,24 @@ async function viewStation(idx) {
       .map((d) => { const dl = delayFor(d.trip, idx); return { ...d, dl, real: d.dep + (dl || 0) }; })
       .filter((d) => d.real >= now - 30)
       .sort((a, b) => a.real - b.real);
-    const rows = [];
+    const rows = []; let shown = 0; let lastDay = 0;
     for (const d of list) {
       const { dl, real } = d;
-      if (rows.length >= limit) break;
+      if (shown >= limit) break;
+      const day = Math.floor(d.dep / 86400);
+      if (day > lastDay) {
+        lastDay = day;
+        const dt = new Date(); dt.setDate(dt.getDate() + day);
+        rows.push(`<div class="day-sep">${day === 1 ? 'Morgen · ' : ''}${esc(dt.toLocaleDateString('de-AT', { weekday: 'long', day: 'numeric', month: 'long' }))}</div>`);
+      }
+      shown++;
       const canc = isCancelled(d.trip);
-      rows.push(`<a class="item dep ${canc ? 'cancel' : ''}" href="#/trip/${last.w.base}/${d.tripIdx}/${idx}">
+      rows.push(`<a class="item dep ${canc ? 'cancel' : ''}" href="#/trip/${d.base}/${d.tripIdx}/${idx}">
         ${lineBadge(d.route)}
         <div class="grow"><div class="title">${esc(d.trip.h)}</div><div class="meta">${dl !== null ? '<span class="live"></span>' : ''}${canc ? 'Fällt aus' : 'nächster Halt ' + esc(D.stations[d.next]?.name || '')}</div></div>
         <div class="when"><div class="big num">${relTxt(real)}</div><div class="plan num">${dl ? `<s>${hm(d.dep)}</s> ` : hm(d.dep) + ' '}${delayBadge(dl)}</div></div></a>`);
     }
-    box.innerHTML = rows.length ? rows.join('') + (list.length > limit ? '<button class="more" data-more>Weitere Abfahrten</button>' : '') : `<div class="empty"><b>Keine Abfahrten mehr</b>Heute fährt hier nichts mehr${filter !== null ? ' auf dieser Linie' : ''}.</div>`;
+    box.innerHTML = rows.length ? rows.join('') + (list.length > limit ? '<button class="more" data-more>Weitere Abfahrten</button>' : '') : `<div class="empty"><b>Keine Abfahrten</b>Heute und morgen fährt hier nichts${filter !== null ? ' auf dieser Linie' : ''}.</div>`;
     const rt = rtState();
     $('[data-rt]').innerHTML = rt.configured ? (rt.ok ? '<span class="live"></span>Live-Daten aktiv' + (D.demo ? ' (simuliert)' : '') : 'Live-Daten nicht erreichbar – Fahrplanzeiten') : 'Fahrplanzeiten · Live-Feed in „Stil“ einrichten';
   };
@@ -415,7 +485,7 @@ async function viewRoute(params) {
       <button class="chip card ${!routeState.when ? 'on' : ''}" data-when="0">${I.clock}Jetzt</button>
       <button class="chip card" data-when="30">+30 min</button>
       <button class="chip card" data-when="60">+1 h</button>
-      <label class="chip card ${routeState.when ? 'on' : ''}" style="position:relative">${routeState.when ? esc(whenTxt) : 'Zeit wählen'}<input type="datetime-local" data-dt style="position:absolute;inset:0;opacity:0"></label>
+      <button class="chip card ${routeState.when ? 'on' : ''}" data-pickwhen>${routeState.when ? esc(whenTxt) : 'Zeit wählen'}</button>
     </div>
     <div data-res></div>`;
   $$('[data-pick]').forEach((el) => (el.onclick = async () => {
@@ -426,7 +496,11 @@ async function viewRoute(params) {
   $$('[data-when]').forEach((b) => (b.onclick = () => {
     const m = +b.dataset.when; routeState.when = m ? new Date(Date.now() + m * 60000) : null; viewRoute(new URLSearchParams());
   }));
-  $('[data-dt]').onchange = (e) => { if (e.target.value) { routeState.when = new Date(e.target.value); viewRoute(new URLSearchParams()); } };
+  $('[data-pickwhen]').onclick = async () => {
+    const d = await openTimePicker(routeState.when || new Date());
+    if (d === undefined) return;
+    routeState.when = d; routeState.open = -1; viewRoute(new URLSearchParams());
+  };
   $('[data-star]')?.addEventListener('click', (e) => {
     haptic(); const on = toggleFav('routes', { from: routeState.from, to: routeState.to }, (a, b) => a.from === b.from && a.to === b.to);
     e.currentTarget.classList.toggle('on', on); toast(on ? 'Weg gemerkt' : 'Weg entfernt');
@@ -446,17 +520,37 @@ async function viewRoute(params) {
   const when = routeState.when || new Date();
   const base = midnight(when);
   await refreshRealtime();
-  const out = await findJourneys(fromSpec, toSpec, base, secOfDay(when), 5);
+  // Ab der gewählten Zeit suchen; reicht der Tag nicht, an den Folgetagen weitersuchen (max. 3 Tage)
+  const WANT = 5;
+  const list = []; let anyData = false;
+  let t0 = secOfDay(when);
+  for (let d = 0; d < 3 && list.length < WANT; d++) {
+    const b = new Date(base); b.setDate(base.getDate() + d);
+    const out = await findJourneys(fromSpec, toSpec, b, t0, WANT - list.length);
+    if (!out.missing) anyData = true;
+    for (const j of out.list) {
+      const prev = list[list.length - 1];
+      const absDep = d * 86400 + j.dep;
+      if (prev && absDep <= prev.absDep) continue; // schon gefunden (Fahrt nach Mitternacht)
+      list.push({ ...j, absDep, dayOff: Math.floor(absDep / 86400) + Math.round((base - midnight()) / 864e5) });
+    }
+    // nächster Tag: nach der letzten gefundenen Abfahrt weitersuchen, sonst ab Mitternacht
+    const last = list[list.length - 1];
+    t0 = last ? Math.max(0, last.absDep - (d + 1) * 86400 + 60) : 0;
+  }
   const st = dataStatus();
-  if (out.missing) { res.innerHTML = '<div class="card empty"><b>Keine Fahrplandaten für diesen Tag</b></div>'; return; }
-  if (!out.list.length) {
+  if (!anyData) { res.innerHTML = '<div class="card empty"><b>Keine Fahrplandaten für diesen Tag</b></div>'; return; }
+  if (!list.length) {
     res.innerHTML = st.notYet && dateKey(when) < st.feedStart
       ? `<div class="card empty"><b>Fahrplan gilt erst ab ${fmtKey(st.feedStart)}</b>Wähle unter „Zeit wählen“ ein Datum ab dann.</div>`
-      : '<div class="card empty"><b>Keine Verbindung gefunden</b>Versuch eine spätere Zeit oder eine Haltestelle in der Nähe.</div>';
+      : '<div class="card empty"><b>Keine Verbindung gefunden</b>Auch in den nächsten Tagen nicht. Versuch eine Haltestelle in der Nähe.</div>';
     return;
   }
   const names = { [-1]: A.name, [-2]: B.name, today: dateKey(base) === dateKey(new Date()) };
-  res.innerHTML = out.list.map((j, k) => journeyCard(j, k, names)).join('') + '<div class="hint">Umstiegszeit mind. 2 min · Fußwege zu Adressen bis 1,2 km</div>';
+  const firstOff = list[0].dayOff;
+  res.innerHTML = (firstOff > 0 && names.today
+    ? `<div class="card banner">${I.clock}<div><b>Heute fährt nichts mehr.</b> Die nächsten Verbindungen gibt es ${firstOff === 1 ? 'morgen' : 'am ' + esc(dayWord(firstOff, true))}.</div></div>` : '') +
+    list.map((j, k) => journeyCard(j, k, names)).join('') + '<div class="hint">Umstiegszeit mind. 2 min · Fußwege zu Adressen bis 1,2 km</div>';
   res.onclick = (e) => {
     const c = e.target.closest('.journey'); if (!c || e.target.closest('a')) return;
     haptic(); const k = +c.dataset.k; routeState.open = routeState.open === k ? -1 : k;
@@ -476,7 +570,9 @@ function endpoint(key) {
 }
 function journeyCard(j, k, names) {
   const nm = (i) => (i < 0 ? names[i] : D.stations[i].name);
-  const w = j.w; const dayTag = (s) => (s >= 86400 ? ' <small>+1</small>' : '');
+  const w = j.w;
+  const dayTag = (s) => (Math.floor(s / 86400) > Math.floor(j.dep / 86400) ? ' <small>+1</small>' : '');
+  const abs = (s) => (j.absDep ?? j.dep) + (s - j.dep); // Sekunden relativ zu heute 0 Uhr
   const rides = j.legs.filter((l) => !l.walk);
   const firstDl = rides[0] ? delayFor(w.trips[rides[0].trip], rides[0].from) : null;
   const summary = j.legs.map((l) => l.walk ? `${I.walk}${Math.round((l.arr - l.dep) / 60)}'` : lineBadge(D.routes[w.trips[l.trip].r], 'sm')).join(I.chev);
@@ -492,9 +588,9 @@ function journeyCard(j, k, names) {
   }).join('');
   const last = j.legs[j.legs.length - 1];
   return `<div class="card journey pressable ${routeState.open === k ? 'open' : ''}" data-k="${k}">
-    <div class="row1"><div class="times num">${hm(j.dep)} – ${hm(j.arr)}${dayTag(j.arr)}</div><div class="dur">${durTxt(j.arr - j.dep)}</div></div>
+    <div class="row1"><div class="times num">${j.dayOff > 0 ? `<span class="day-chip">${esc(dayWord(j.dayOff))}</span>` : ''}${hm(j.dep)} – ${hm(j.arr)}${dayTag(j.arr)}</div><div class="dur">${durTxt(j.arr - j.dep)}</div></div>
     <div class="legs">${summary}<span style="margin-left:auto">${j.changes <= 0 ? 'direkt' : j.changes + ' Umstieg' + (j.changes > 1 ? 'e' : '')}</span></div>
-    ${!names.today ? '' : firstDl !== null ? `<div class="legs"><span class="live"></span>Abfahrt ${relTxt(j.dep + (firstDl || 0))} ${delayBadge(firstDl)}</div>` : `<div class="legs">Abfahrt ${relTxt(j.dep)}</div>`}
+    ${!names.today ? '' : firstDl !== null ? `<div class="legs"><span class="live"></span>Abfahrt ${relTxt(abs(j.dep) + (firstDl || 0))} ${delayBadge(firstDl)}</div>` : `<div class="legs">Abfahrt ${relTxt(abs(j.dep))}</div>`}
     <div class="detail">${detail}<div class="leg last"><div class="t">${hm(last.arr)}</div><div class="rail"><i style="background:var(--accent);border-color:var(--accent)"></i></div><div class="info"><div class="s">${esc(nm(last.to))}</div></div></div></div>
   </div>`;
 }

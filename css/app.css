@@ -160,6 +160,9 @@ svg { width: 24px; height: 24px; fill: none; stroke: currentColor; stroke-width:
 .dep .big { font-size: 1.35rem; font-weight: 760; letter-spacing: -.02em; line-height: 1; }
 .dep .big small { font-size: .72rem; font-weight: 650; margin-left: 2px; color: var(--muted); }
 .dep .plan { font-size: .78rem; color: var(--muted); margin-top: 4px; }
+.dayw { display: block; font-size: .62em; font-weight: 650; color: var(--muted); letter-spacing: 0; line-height: 1.1; text-transform: none; }
+.mini .t .dayw, .legs .dayw { display: inline; margin-right: 4px; font-size: .85em; }
+.day-sep { padding: 14px calc(var(--pad) - 4px) 6px; font-size: .78rem; font-weight: 700; text-transform: uppercase; letter-spacing: .06em; color: var(--accent); }
 .dep .plan s { opacity: .7; }
 .dep.gone { opacity: .4; }
 .dep.cancel .title { text-decoration: line-through; }
@@ -243,6 +246,7 @@ svg { width: 24px; height: 24px; fill: none; stroke: currentColor; stroke-width:
 .journey { padding: var(--pad); display: block; }
 .journey .row1 { display: flex; align-items: baseline; gap: 10px; }
 .journey .times { font-size: 1.3rem; font-weight: 760; letter-spacing: -.02em; flex: 1; }
+.day-chip { display: inline-block; font-size: .7rem; font-weight: 700; padding: 3px 8px; margin-right: 8px; border-radius: 999px; vertical-align: 3px; background: rgba(var(--accent-rgb), .14); color: var(--accent); letter-spacing: 0; }
 .journey .dur { color: var(--muted); font-weight: 600; font-size: .9rem; }
 .journey .legs { display: flex; align-items: center; gap: 6px; margin-top: 10px; flex-wrap: wrap; color: var(--muted); font-size: .85rem; }
 .journey .legs svg { width: 16px; height: 16px; }
@@ -305,6 +309,16 @@ svg { width: 24px; height: 24px; fill: none; stroke: currentColor; stroke-width:
   animation: sheet-in .45s var(--spring);
 }
 [data-style="glass"] .sheet { background: var(--glass-strong); }
+.sheet.sheet-sm { height: auto; max-height: calc(100dvh - var(--safe-t) - 24px); }
+.time-row { display: flex; align-items: center; justify-content: center; gap: 16px; padding: 8px 0; }
+.time-row .icon-btn { width: 52px; height: 52px; font-size: 1.6rem; font-weight: 500; }
+.time-input {
+  font-size: 2.6rem; font-weight: 750; letter-spacing: -.02em; text-align: center; font-variant-numeric: tabular-nums;
+  border: 0; background: none; color: var(--text); outline: none; min-width: 150px; padding: 6px 10px; border-radius: 16px;
+  -webkit-user-select: text; user-select: text;
+}
+.time-input:focus { background: var(--faint); }
+.time-input::-webkit-calendar-picker-indicator { display: none; }
 .sheet .grab { width: 40px; height: 5px; border-radius: 3px; background: var(--faint); margin: 2px auto 10px; flex: none; }
 .sheet .body { overflow-y: auto; flex: 1; padding: 10px 0 calc(var(--safe-b) + 20px); display: flex; flex-direction: column; gap: var(--gap); }
 .sheet.out { animation: sheet-out .28s var(--ease) forwards; }

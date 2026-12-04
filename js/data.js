@@ -136,19 +136,33 @@ export async function getWindow(base = midnight()) {
   return p;
 }
 
-/** Nächste Abfahrten ab Station (Sekunden relativ zur Basis-Mitternacht). */
-export async function departures(stationIdx, { from = secOfDay() - 60, limit = 40, base = midnight() } = {}) {
-  const w = await getWindow(base);
-  if (w.missing) return { missing: true, list: [] };
-  const list = [];
-  for (const i of w.byDep.get(stationIdx) || []) {
-    const dep = w.c[i * 5 + 2];
-    if (dep < from) continue;
-    const t = w.trips[w.c[i * 5 + 4]];
-    list.push({ ci: i, dep, tripIdx: w.c[i * 5 + 4], trip: t, route: D.routes[t.r], next: w.c[i * 5 + 1] });
-    if (list.length >= limit) break;
+/**
+ * Nächste Abfahrten ab Station (Sekunden relativ zur Basis-Mitternacht).
+ * Reicht der Tag nicht für `limit` Abfahrten, geht es am Folgetag (bis zu `days` Tage) weiter –
+ * so sieht man spätabends trotzdem die ersten Busse am Morgen.
+ */
+export async function departures(stationIdx, { from = secOfDay() - 60, limit = 40, base = midnight(), days = 2 } = {}) {
+  const list = []; const seen = new Set(); let missing = true; let w0 = null;
+  for (let d = 0; d < days && list.length < limit; d++) {
+    const b = new Date(base); b.setDate(base.getDate() + d);
+    const w = await getWindow(b);
+    if (d === 0) w0 = w;
+    if (w.missing) continue;
+    missing = false;
+    const shift = d * DAY;
+    for (const i of w.byDep.get(stationIdx) || []) {
+      const dep = w.c[i * 5 + 2] + shift;
+      if (dep < from) continue;
+      const t = w.trips[w.c[i * 5 + 4]];
+      // dieselbe Fahrt kann in zwei Tagesfenstern vorkommen (nach Mitternacht) → nur einmal zeigen
+      const key = t.id + '|' + t.day + '|' + dep;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      list.push({ ci: i, dep, tripIdx: w.c[i * 5 + 4], trip: t, route: D.routes[t.r], next: w.c[i * 5 + 1], base: w.base });
+    }
   }
-  return { missing: false, list, w };
+  list.sort((a, b) => a.dep - b.dep);
+  return { missing, list: list.slice(0, limit), w: w0 };
 }
 
 /** Halte einer Fahrt: [{station, arr, dep}] */

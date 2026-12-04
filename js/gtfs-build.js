@@ -102,12 +102,15 @@ export function buildFromGTFS(files, opts) {
     const parent = s.parent_station && rawStops.get(s.parent_station);
     // Österreichische IDs folgen IFOPT: at:<Bereich>:<Haltestelle>:<Zone>:<Steig>
     const ifopt = /^([a-z]{2}:\d+:\d+)(:|$)/i.exec(id);
-    if (parent) { name = (parent.stop_name || name).trim(); key = 'p:' + s.parent_station; }
-    else if (ifopt) key = 'i:' + ifopt[1];
+    // IFOPT zuerst: so bleiben Schlüssel über Fahrplanjahre gleich (Favoriten!), auch wenn ein Jahr
+    // Elternstationen hat und das andere nicht
+    if (parent) name = (parent.stop_name || name).trim();
+    if (ifopt) key = 'i:' + ifopt[1];
+    else if (parent) key = 'p:' + s.parent_station;
     else key = 'n:' + name.toLowerCase();
     const idx = getStation(key, name);
     const st = stations[idx];
-    if (!parent && name && name.length < st.name.length) st.name = name; // kürzester Name der Gruppe
+    if (name && name.length < st.name.length) st.name = name; // kürzester Name der Gruppe
     const lat = parseFloat(s.stop_lat), lon = parseFloat(s.stop_lon);
     if (isFinite(lat) && isFinite(lon)) { st.lat += lat; st.lon += lon; st.n++; }
     stopMap[id] = idx;
