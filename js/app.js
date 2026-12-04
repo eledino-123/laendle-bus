@@ -7,6 +7,24 @@ import { parseDateKey, dateKey } from './gtfs-build.js';
 
 applySettings();
 
+// ============ iOS-Startfehler: zu kleine Höhe ============
+// Als Home-Bildschirm-App meldet iOS beim Start manchmal eine zu kleine Fensterhöhe (bis man einmal wischt).
+// Dann säße die Leiste unten zu hoch. Wir messen die Lücke und gleichen sie per CSS-Variable aus.
+(function fixViewport() {
+  const standalone = navigator.standalone || matchMedia('(display-mode: standalone)').matches;
+  const measure = () => {
+    let gap = 0;
+    if (standalone && screen.height > screen.width) gap = Math.max(0, Math.min(80, screen.height - window.innerHeight));
+    document.documentElement.style.setProperty('--vgap', gap + 'px');
+  };
+  measure();
+  addEventListener('resize', measure);
+  addEventListener('orientationchange', () => setTimeout(measure, 300));
+  addEventListener('pageshow', measure);
+  // iOS korrigiert die Höhe oft nach einem Mini-Scroll – den lösen wir selbst aus
+  [50, 300, 1000].forEach((ms) => setTimeout(() => { window.scrollTo(0, window.scrollY); measure(); }, ms));
+})();
+
 // ============ Hilfen ============
 const $ = (s, r = document) => r.querySelector(s);
 const $$ = (s, r = document) => [...r.querySelectorAll(s)];

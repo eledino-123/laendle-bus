@@ -6,6 +6,16 @@
 
 export const CHANGELOG = [
   {
+    version: 7,
+    date: '2026-12-04',
+    title: 'Fehler behoben',
+    items: [
+      ['seat', 'Direkt nach Bregenz – jetzt wirklich', 'Im Fahrplan 2026 fehlten die Daten für Weiterfahrten im selben Bus. Jetzt findet die App z. B. 186 → 181 → 131 von Mäder bis Bregenz Bahnhof ohne Umstieg.'],
+      ['sparkle', 'Akzentfarben im Glas-Stil', 'Die Farbauswahl ist bei „Liquid Glass“ wieder sichtbar.'],
+      ['route', 'Leiste unten beim Start', 'Die Navigationsleiste sitzt beim Öffnen der App gleich richtig – ohne erst wischen zu müssen.'],
+    ],
+  },
+  {
     version: 6,
     date: '2026-12-04',
     title: 'Neues Icon & flüssiger',
