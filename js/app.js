@@ -74,7 +74,30 @@ function toast(msg) {
   const t = $('#toast'); t.textContent = msg; t.classList.add('show');
   clearTimeout(toast._t); toast._t = setTimeout(() => t.classList.remove('show'), 1800);
 }
-function haptic() { if (settings.haptics) navigator.vibrate?.(8); }
+/**
+ * Haptisches Feedback.
+ * Android/Chrome: navigator.vibrate. iPhone (Safari kennt vibrate nicht): ab iOS 18 löst das Umschalten
+ * eines System-Schalters (<input type="checkbox" switch>) ein spürbares Tippen aus – den schalten wir unsichtbar.
+ */
+let hapticLabel = null;
+const isIOS = /iP(hone|ad|od)/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+function haptic() {
+  if (!settings.haptics) return;
+  if (!isIOS && navigator.vibrate) { navigator.vibrate(8); return; }
+  try {
+    if (!hapticLabel) {
+      const inp = document.createElement('input');
+      inp.type = 'checkbox'; inp.setAttribute('switch', ''); inp.id = 'haptic-switch'; inp.tabIndex = -1; inp.setAttribute('aria-hidden', 'true');
+      const lab = document.createElement('label');
+      lab.htmlFor = inp.id; lab.setAttribute('aria-hidden', 'true');
+      const hide = 'position:fixed;left:-9999px;top:0;width:1px;height:1px;opacity:0;pointer-events:none';
+      inp.style.cssText = hide; lab.style.cssText = hide;
+      document.body.append(inp, lab);
+      hapticLabel = lab;
+    }
+    hapticLabel.click();
+  } catch { /* kein Haptik-Support – egal */ }
+}
 /**
  * Hintergrund sperren, solange ein Fenster offen ist (iOS scrollt sonst die Seite dahinter mit).
  * Die Seite wird fixiert und beim Schließen an dieselbe Stelle zurückgesetzt.
@@ -668,7 +691,7 @@ function journeyCard(j, k, names) {
       if (!l0.walk || l0.from !== -1 || !r0) return '';
       const walkMin = Math.max(1, Math.round((l0.arr - l0.dep) / 60));
       const buf = Math.round((r0.dep - l0.arr) / 60);
-      return `<div class="leave">${I.walk}<div><b>Losgehen ${hm(l0.dep)}</b>${names.today ? ' ' + relTxtShort(abs(l0.dep)) : ''}<div class="meta">${walkMin} min zu Fuß${buf > 0 ? ` + ${buf} min Puffer` : ''}</div></div></div>`;
+      return `<div class="leave">${I.walk}<div><b>Losgehen ${hm(l0.dep)}</b>${names.today ? ' ' + relTxtShort(abs(l0.dep)) : ''}<div class="meta">${walkMin} min zu Fuß${l0.platform ? ' inkl. Weg zum Bahnsteig' : ''}${buf > 0 ? ` + ${buf} min Puffer` : ''}</div></div></div>`;
     })()}
     <div class="legs">${names.today ? (firstDl !== null ? `<span class="live"></span>` : '') + `${hm(r0 ? r0.dep : j.dep)} ${relTxtShort(abs(r0 ? r0.dep : j.dep) + (firstDl || 0))} ` : ''}${where} ${delayBadge(firstDl)}</div>
   </a>`;
@@ -703,7 +726,8 @@ function transferRisks(j) {
     if (lastRide) {
       const tA = w.trips[(lastRide.chain || [lastRide.trip]).at(-1)], tB = w.trips[l.trip];
       const dA = delayFor(tA, lastRide.to), dB = delayFor(tB, l.from);
-      const need = walk > 0 ? walk : MIN_CHANGE_S;
+      const railB = isRail(D.routes[tB.r]);
+      const need = walk > 0 ? walk + (railB ? 120 : 0) : railB ? 240 : MIN_CHANGE_S; // Zug: Weg zum Bahnsteig
       const planned = l.dep - lastRide.arr;
       const live = dA !== null || dB !== null ? (l.dep + (dB || 0)) - (lastRide.arr + (dA || 0)) : null;
       let level = 'ok';
@@ -748,7 +772,7 @@ function viewJourney(k) {
         // Start an Adresse: Losgeh-Zeit mit Puffer
         const buf = Math.round((next.dep - l.arr) / 60);
         parts.push(`<div class="step walk leave-step"><div class="ico">${I.walk}</div><div class="grow"><b>Losgehen um ${hm(l.dep)}</b> ${names.today ? relTxtShort(l.dep + (j.absDep - j.dep)) : ''}
-          <div class="meta">${min} min zu Fuß${m ? ` (ca. ${fmtDist(m)})` : ''} von ${esc(nm(l.from))} zu ${esc(nm(l.to))} – du bist um ${hm(l.arr)} dort${buf > 0 ? `, ${buf} min bevor es losgeht` : ''}.</div></div></div>`);
+          <div class="meta">${min} min zu Fuß${m ? ` (ca. ${fmtDist(m)} Luftlinie)` : ''} von ${esc(nm(l.from))} zu ${esc(nm(l.to))}${l.platform ? ', inkl. ca. ' + Math.round(l.platform / 60) + ' min vom Eingang zum Bahnsteig' : ''} – du bist um ${hm(l.arr)} dort${buf > 0 ? `, ${buf} min bevor es losgeht` : ''}.</div></div></div>`);
         return;
       }
       parts.push(`<div class="step walk"><div class="ico">${I.walk}</div><div class="grow"><b>${min} min zu Fuß</b>${m ? ` · ca. ${fmtDist(m)}` : ''}<div class="meta">${esc(nm(l.from))} → ${esc(nm(l.to))}</div></div></div>`);
@@ -918,9 +942,15 @@ async function viewSettings() {
 
     ${group('Allgemein', `${row('Startseite', 'Was beim Öffnen der App kommt', '', IC.start)}
       ${seg('startTab', [['route', 'Route'], ['abfahrten', 'Abfahrten']], settings.startTab)}
-      ${row('Haptisches Feedback', 'Leichtes Vibrieren beim Tippen (wo unterstützt)', sw('haptics', settings.haptics), IC.haptic)}`)}
+      ${row('Haptisches Feedback', 'Leichtes Tippen beim Bedienen (iPhone ab iOS 18, Android)', sw('haptics', settings.haptics), IC.haptic)}`)}
 
-    ${group('Live-Daten', `${row('Verspätungen', rt.configured ? (rt.ok ? '<span class="live"></span>verbunden' + (D.demo ? ' (simuliert)' : '') : 'nicht erreichbar') : 'Noch keine Echtzeit-Quelle – es gelten die Fahrplanzeiten', '', IC.live)}
+    ${group('Routen', `${row('Gehtempo', 'Für Fußwege zur Haltestelle und beim Umsteigen', '', I.walk)}
+      ${seg('walkPace', [['slow', 'Gemütlich'], ['normal', 'Normal'], ['fast', 'Zügig']], settings.walkPace)}
+      ${row('Puffer beim Losgehen', 'So viel früher bist du an der ersten Haltestelle', '', I.clock)}
+      ${seg('startBuffer', [[0, 'Kein'], [2, '2 min'], [3, '3 min'], [5, '5 min']], settings.startBuffer)}`,
+      'Gehzeiten rechnen mit Umwegen (Straßen, Kreuzungen). Bei Zügen kommen ca. 2 min vom Eingang zum Bahnsteig dazu, beim Umstieg auf einen Zug mind. 4 min.')}
+
+    ${group('Live-Daten',`${row('Verspätungen', rt.configured ? (rt.ok ? '<span class="live"></span>verbunden' + (D.demo ? ' (simuliert)' : '') : 'nicht erreichbar') : 'Noch keine Echtzeit-Quelle – es gelten die Fahrplanzeiten', '', IC.live)}
       ${D.demo ? row('Simulierte Verspätungen', 'Nur im Demo-Modus', sw('demoLive', settings.demoLive)) : ''}
       <input class="field" type="url" inputmode="url" placeholder="GTFS-Realtime-URL (TripUpdates)" value="${esc(settings.rtUrl)}" data-rturl>`,
       `Die Adresse muss Browser-Zugriffe erlauben (CORS).${rt.error ? ' Letzter Fehler: ' + esc(rt.error) : ''}`)}

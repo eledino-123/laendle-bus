@@ -1,13 +1,22 @@
 // Verbindungssuche mit dem Connection Scan Algorithm (CSA).
 // Start und Ziel können Haltestellen oder beliebige Punkte (Adressen, Standort) sein.
 import { D, getWindow, distance } from './data.js';
+import { settings } from './settings.js';
 
-const MIN_CHANGE = 120;      // Umstiegszeit an derselben Station (s)
+const MIN_CHANGE = 120;      // Umstiegszeit an derselben Station (s), Bus ↔ Bus
+const RAIL_CHANGE = 240;     // Umstieg auf einen Zug: Bahnsteig suchen, Unterführung, Treppen (s)
+const RAIL_PLATFORM = 120;   // vom Bahnhofseingang zum Bahnsteig, wenn man zu Fuß ankommt (s)
 const WALK_MAX = 400;        // max. Umsteige-Fußweg zwischen Stationen (m)
-const WALK_SPEED = 1.1;      // m/s inkl. Umweg
-const ACCESS_MAX = 1200;     // max. Fußweg von/zu einer Adresse (m)
-const START_BUFFER = 120;   // so früh vor der Abfahrt an der Haltestelle sein (Puffer beim Losgehen)
+const DETOUR = 1.35;         // echte Wege sind ~35 % länger als die Luftlinie (Straßen, Ampeln, Kreuzungen)
+const PACE = { slow: 0.95, normal: 1.2, fast: 1.45 }; // Gehtempo in m/s
+const ACCESS_MAX = 1200;     // max. Fußweg von/zu einer Adresse (m, Luftlinie)
 const WALK_TO_DEST_PENALTY = 180; // zur Ziel-Haltestelle laufen statt sitzen bleiben: erst ab 3 min Ersparnis
+
+/** Gehzeit in Sekunden für eine Luftlinien-Distanz (mit Umwegfaktor und gewähltem Tempo) */
+const walkSec = (m) => Math.round((m * DETOUR) / (PACE[settings.walkPace] || PACE.normal));
+const startBuffer = () => (settings.startBuffer ?? 2) * 60;
+const routeIsRail = (r) => r && (r.type === 2 || (r.type >= 100 && r.type <= 117));
+const tripIsRail = (w, t) => routeIsRail(D.routes[w.trips[t].r]);
 
 let grid = null; const CELL = 0.005;
 const gk = (a, b) => a + ',' + b;
@@ -27,15 +36,16 @@ export function stationsAround(lat, lon, maxM) {
   for (let dx = -r; dx <= r; dx++) for (let dy = -r; dy <= r; dy++) {
     for (const s of g.get(gk(gx + dx, gy + dy)) || []) {
       const d = distance(lat, lon, s.lat, s.lon);
-      if (d <= maxM) out.push([s.i, Math.round(d / WALK_SPEED), Math.round(d)]);
+      if (d <= maxM) out.push([s.i, walkSec(d), Math.round(d)]);
     }
   }
   return out.sort((a, b) => a[1] - b[1]);
 }
 
-let footpaths = null;
+let footpaths = null, footpathsPace = null;
 function getFootpaths() {
-  if (footpaths) return footpaths;
+  if (footpaths && footpathsPace === settings.walkPace) return footpaths; // neu rechnen, wenn das Tempo geändert wurde
+  footpathsPace = settings.walkPace;
   footpaths = D.stations.map((s) => stationsAround(s.lat, s.lon, WALK_MAX).filter((x) => x[0] !== s.i).map(([o, t]) => [o, t + 60]));
   return footpaths;
 }
@@ -78,7 +88,10 @@ function scanFast(w, origin, dest, t0) {
       if (pv >= 0 && T[pv] !== -1) {
         T[trip] = T[pv]; // gleiches Fahrzeug fährt unter neuer Liniennummer weiter → sitzen bleiben
       } else {
-        const ready = J[a] === null || (J[a] && J[a].walk) ? S[a] : S[a] + MIN_CHANGE;
+        const rail = tripIsRail(w, trip), ja = J[a];
+        const ready = ja === null ? S[a]                                                  // an der Start-Haltestelle
+          : ja && ja.walk ? S[a] + (ja.from === -1 ? startBuffer() : 0) + (rail ? RAIL_PLATFORM : 0) // zu Fuß angekommen
+          : S[a] + (rail ? RAIL_CHANGE : MIN_CHANGE);                                     // aus einem Bus/Zug umsteigen
         if (ready > dep) continue;
         T[trip] = i;
       }
@@ -112,9 +125,21 @@ function scanFast(w, origin, dest, t0) {
   }
   const eg = egress.get(bestSt);
   if (dest.station === undefined) legs.push({ walk: true, from: bestSt, to: -2, dep: S[bestSt], arr: S[bestSt] + eg });
-  // Fußweg am Anfang an die erste Abfahrt schieben
-  if (legs.length > 1 && legs[0].walk) {
-    const d = legs[0].arr - legs[0].dep; legs[0].arr = legs[1].dep - START_BUFFER; legs[0].dep = legs[0].arr - d;
+  return alignStartWalk(w, legs);
+}
+
+/**
+ * Fußweg am Anfang so legen, dass man mit Puffer vor der Abfahrt ankommt.
+ * Beim Zug kommt die Zeit vom Bahnhofseingang zum Bahnsteig dazu (legs[0].platform).
+ */
+function alignStartWalk(w, legs) {
+  if (legs.length > 1 && legs[0].walk && !legs[1].walk) {
+    const l0 = legs[0], ride = legs[1];
+    const platform = tripIsRail(w, ride.trip) ? RAIL_PLATFORM : 0;
+    const walk = l0.arr - l0.dep + platform;
+    const buf = l0.from === -1 ? startBuffer() : 60;
+    l0.platform = platform;
+    l0.arr = ride.dep - buf; l0.dep = l0.arr - walk;
   }
   return legs;
 }
@@ -128,8 +153,9 @@ function scanK(w, origin, dest, t0, K) {
   const n = D.stations.length;
   const isOriginStation = origin.station !== undefined;
   const S0 = new Float64Array(n).fill(Infinity); const J0 = new Array(n); const R0 = new Uint8Array(n); // R = per Fahrt erreicht
+  const accessSt = new Set();
   for (const [st, dur] of endpoints(origin, ACCESS_MAX)) {
-    if (t0 + dur < S0[st]) { S0[st] = t0 + dur; J0[st] = dur === 0 && isOriginStation ? null : { walk: true, from: -1, dur, at: t0 }; }
+    if (t0 + dur < S0[st]) { S0[st] = t0 + dur; J0[st] = dur === 0 && isOriginStation ? null : { walk: true, from: -1, dur, at: t0 }; if (J0[st]) accessSt.add(st); }
   }
   if (isOriginStation) for (const [o, dur] of fp[origin.station]) if (t0 + dur < S0[o]) { S0[o] = t0 + dur; J0[o] = { walk: true, from: origin.station, dur, at: t0 }; }
   const egress = new Map(endpoints(dest, ACCESS_MAX));
@@ -152,7 +178,11 @@ function scanK(w, origin, dest, t0, K) {
         if (pv >= 0 && T[pv] !== -1) T[trip] = T[pv];
         else {
           if (Sp[a] === Infinity) continue;
-          const ready = Rp[a] ? Sp[a] + MIN_CHANGE : Sp[a];
+          const rail = tripIsRail(w, trip);
+          const fromAccess = !Rp[a] && accessSt.has(a) && Sp[a] === S0[a]; // direkt von der Start-Adresse hergelaufen
+          const ready = Rp[a] ? Sp[a] + (rail ? RAIL_CHANGE : MIN_CHANGE)
+            : J0[a] === null ? Sp[a]
+            : Sp[a] + (fromAccess ? startBuffer() : 0) + (rail ? RAIL_PLATFORM : 0);
           if (ready > dep) continue;
           T[trip] = i;
         }
@@ -189,10 +219,7 @@ function scanK(w, origin, dest, t0, K) {
   }
   const eg = egress.get(bestSt);
   if (dest.station === undefined) legs.push({ walk: true, from: bestSt, to: -2, dep: rounds[bestR].S[bestSt], arr: rounds[bestR].S[bestSt] + eg });
-  if (legs.length > 1 && legs[0].walk) {
-    const d = legs[0].arr - legs[0].dep; legs[0].arr = legs[1].dep - START_BUFFER; legs[0].dep = legs[0].arr - d;
-  }
-  return legs;
+  return alignStartWalk(w, legs);
 }
 
 /**

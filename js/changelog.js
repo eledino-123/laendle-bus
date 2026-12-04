@@ -6,6 +6,16 @@
 
 export const CHANGELOG = [
   {
+    version: 13,
+    date: '2026-12-04',
+    title: 'Realistischere Gehzeiten',
+    items: [
+      ['walk', 'Gehzeiten wie im echten Leben', 'Fußwege rechnen jetzt mit Umwegen über Straßen und Kreuzungen statt mit der Luftlinie. Bei Zügen kommt der Weg vom Eingang zum Bahnsteig dazu, beim Umstieg auf einen Zug mind. 4 min.'],
+      ['clock', 'Dein Tempo, dein Puffer', 'Unter Einstellungen → Routen: Gehtempo (gemütlich, normal, zügig) und wie viele Minuten Puffer du an der ersten Haltestelle haben willst.'],
+      ['sparkle', 'Haptik am iPhone', 'Das haptische Feedback funktioniert jetzt auch am iPhone (ab iOS 18).'],
+    ],
+  },
+  {
     version: 12,
     date: '2026-12-04',
     title: 'Losgehen & mehr Überblick',

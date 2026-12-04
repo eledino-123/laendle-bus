@@ -50,6 +50,8 @@ const defaults = {
   countdown: true,     // „in 5 min“ statt Uhrzeit
   // Verhalten
   startTab: 'route',   // route | abfahrten
+  walkPace: 'normal',  // slow | normal | fast
+  startBuffer: 2,      // Minuten Puffer an der ersten Haltestelle
   haptics: true,
   rtUrl: '',
   demoLive: true,
@@ -79,7 +81,7 @@ export function setSettings(obj) {
 }
 /** Nur das Aussehen zurücksetzen (Verhalten, Live-Feed und Name bleiben) */
 export function resetSettings() {
-  const keep = { startTab: settings.startTab, haptics: settings.haptics, rtUrl: settings.rtUrl, demoLive: settings.demoLive, name: settings.name };
+  const keep = { startTab: settings.startTab, haptics: settings.haptics, rtUrl: settings.rtUrl, demoLive: settings.demoLive, name: settings.name, walkPace: settings.walkPace, startBuffer: settings.startBuffer };
   Object.assign(settings, defaults, keep);
   persist(); applySettings();
 }
