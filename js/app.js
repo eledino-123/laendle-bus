@@ -529,26 +529,50 @@ async function viewRoute(params) {
   const when = routeState.when || new Date();
   const base = midnight(when);
   await refreshRealtime();
-  // Ab der gewählten Zeit suchen; reicht der Tag nicht, an den Folgetagen weitersuchen (max. 3 Tage)
-  const WANT = 5;
-  const list = []; let anyData = false;
-  let t0 = secOfDay(when);
-  for (let d = 0; d < 3 && list.length < WANT; d++) {
-    const b = new Date(base); b.setDate(base.getDate() + d);
-    const out = await findJourneys(fromSpec, toSpec, b, t0, WANT - list.length);
-    if (!out.missing) anyData = true;
-    for (const j of out.list) {
-      const prev = list[list.length - 1];
-      const absDep = d * 86400 + j.dep;
-      if (prev && absDep <= prev.absDep) continue; // schon gefunden (Fahrt nach Mitternacht)
-      list.push({ ...j, absDep, dayOff: Math.floor(absDep / 86400) + Math.round((base - midnight()) / 864e5) });
+  // Ab der gewählten Zeit suchen; reicht der Tag nicht, an den Folgetagen weitersuchen (max. 3 Tage).
+  // Drei Suchen: schnellste, direkte (ohne Umstieg) und mit höchstens einem Umstieg – wer lieber
+  // sitzen bleibt, soll die bequeme Verbindung auch sehen, wenn sie etwas länger dauert.
+  let anyData = false;
+  const dayOffBase = Math.round((base - midnight()) / 864e5);
+  const searchMode = async (want, maxRides) => {
+    const out = []; let t0 = secOfDay(when);
+    for (let d = 0; d < 3 && out.length < want; d++) {
+      const b = new Date(base); b.setDate(base.getDate() + d);
+      const r = await findJourneys(fromSpec, toSpec, b, t0, want - out.length, maxRides ? { maxRides } : {});
+      if (!r.missing) anyData = true;
+      for (const j of r.list) {
+        const prev = out[out.length - 1];
+        const absDep = d * 86400 + j.dep;
+        if (prev && absDep <= prev.absDep) continue; // schon gefunden (Fahrt nach Mitternacht)
+        out.push({ ...j, absDep, absArr: absDep + (j.arr - j.dep), dayOff: Math.floor(absDep / 86400) + dayOffBase });
+      }
+      const last = out[out.length - 1];
+      t0 = last ? Math.max(0, last.absDep - (d + 1) * 86400 + 60) : 0;
     }
-    // nächster Tag: nach der letzten gefundenen Abfahrt weitersuchen, sonst ab Mitternacht
-    const last = list[list.length - 1];
-    t0 = last ? Math.max(0, last.absDep - (d + 1) * 86400 + 60) : 0;
-  }
+    return out;
+  };
+  const fast = await searchMode(5);
+  const direct = await searchMode(3, 1);
+  const oneChange = await searchMode(3, 2);
+  // zusammenführen, Doppelte entfernen, klar schlechtere (früher los, später an, mehr Umstiege) aussortieren
+  const sig = (j) => j.legs.map((l) => (l.walk ? 'w' : (l.chain || [l.trip]).join('.') + '@' + l.dep)).join('|') + '#' + j.absDep;
+  const all = [...new Map([...fast, ...direct, ...oneChange].map((j) => [sig(j), j])).values()];
+  const dominated = (a) => all.some((b) => b !== a && b.absDep >= a.absDep && b.absArr <= a.absArr && b.changes <= a.changes &&
+    (b.absDep > a.absDep || b.absArr < a.absArr || b.changes < a.changes));
+  const merged = all.filter((j) => !dominated(j)).sort((a, b) => a.absDep - b.absDep || a.absArr - b.absArr);
+  const fastestArr = Math.min(...merged.map((j) => j.absArr));
+  merged.forEach((j) => { j.tag = j.absArr === fastestArr ? 'fast' : j.changes === 0 ? 'direct' : ''; });
+  const filter = routeState.filter || 'all';
+  const list = merged.filter((j) => filter === 'all' || (filter === 'direct' ? j.changes === 0 : j.changes <= 1));
   const st = dataStatus();
   if (!anyData) { res.innerHTML = '<div class="card empty"><b>Keine Fahrplandaten für diesen Tag</b></div>'; return; }
+  const chips = merged.length ? `<div class="chips" data-filter>${[['all', 'Alle'], ['direct', 'Ohne Umstieg'], ['one', 'Max. 1 Umstieg']]
+    .map(([k, l]) => `<button class="chip card ${filter === k ? 'on' : ''}" data-f="${k}">${l}</button>`).join('')}</div>` : '';
+  const bindFilter = () => { const f = $('[data-filter]', res); if (f) f.onclick = (e) => { const b = e.target.closest('[data-f]'); if (!b) return; haptic(); routeState.filter = b.dataset.f; viewRoute(new URLSearchParams()); }; };
+  if (!list.length && merged.length) {
+    res.innerHTML = chips + `<div class="card empty"><b>${filter === 'direct' ? 'Keine Verbindung ohne Umstieg' : 'Keine Verbindung mit max. 1 Umstieg'}</b>In den nächsten Stunden gibt es das auf dieser Strecke nicht. Tippe auf „Alle“.</div>`;
+    bindFilter(); return;
+  }
   if (!list.length) {
     res.innerHTML = st.notYet && dateKey(when) < st.feedStart
       ? `<div class="card empty"><b>Fahrplan gilt erst ab ${fmtKey(st.feedStart)}</b>Wähle unter „Zeit wählen“ ein Datum ab dann.</div>`
@@ -557,9 +581,10 @@ async function viewRoute(params) {
   }
   const names = { [-1]: A.name, [-2]: B.name, today: dateKey(base) === dateKey(new Date()) };
   const firstOff = list[0].dayOff;
-  res.innerHTML = (firstOff > 0 && names.today
+  res.innerHTML = chips + (firstOff > 0 && names.today
     ? `<div class="card banner">${I.clock}<div><b>Heute fährt nichts mehr.</b> Die nächsten Verbindungen gibt es ${firstOff === 1 ? 'morgen' : 'am ' + esc(dayWord(firstOff, true))}.</div></div>` : '') +
     list.map((j, k) => journeyCard(j, k, names)).join('') + '<div class="hint">Tippe auf eine Verbindung für Steige und alle Halte · Umstiegszeit mind. 2 min</div>';
+  bindFilter();
   routeState.results = { list, names, fromSpec, toSpec, title: `${A.name} → ${B.name}` };
 }
 /** Start/Ziel aus Schlüssel: Haltestelle, Adresse oder „Mein Standort“ */
@@ -586,6 +611,7 @@ function journeyCard(j, k, names) {
   const p0 = r0 ? platformAt(t0, r0.from) : '';
   const where = r0 ? `ab ${esc(nm(r0.from))}${p0 ? ` <span class="plat">${esc(platLabel(D.routes[t0.r], p0))}</span>` : ''}` : '';
   return `<a class="card journey pressable" href="#/journey/${k}">
+    ${j.tag ? `<div class="j-tag ${j.tag}">${j.tag === 'fast' ? '⚡ Am schnellsten' : '🛋 Ohne Umstieg'}</div>` : ''}
     <div class="row1"><div class="times num">${j.dayOff > 0 ? `<span class="day-chip">${esc(dayWord(j.dayOff))}</span>` : ''}${hm(j.dep)} – ${hm(j.arr)}${dayTag(j.arr)}</div><div class="dur">${durTxt(j.arr - j.dep)}</div></div>
     <div class="legs">${summary}<span style="margin-left:auto">${j.changes <= 0 ? 'direkt' : j.changes + ' Umstieg' + (j.changes > 1 ? 'e' : '')}</span></div>
     <div class="legs">${names.today ? (firstDl !== null ? `<span class="live"></span>` : '') + `${hm(r0 ? r0.dep : j.dep)} ${relTxtShort(abs(r0 ? r0.dep : j.dep) + (firstDl || 0))} ` : ''}${where} ${delayBadge(firstDl)}</div>
@@ -755,6 +781,7 @@ const NI = {
   train: '<svg viewBox="0 0 24 24"><rect x="5.5" y="3.5" width="13" height="14" rx="3"/><path d="M5.5 11h13M9 21l1.5-3.5M15 21l-1.5-3.5"/><circle cx="9" cy="14.3" r=".9" fill="currentColor"/><circle cx="15" cy="14.3" r=".9" fill="currentColor"/></svg>',
   platform: '<svg viewBox="0 0 24 24"><path d="M6 21V5a2 2 0 0 1 2-2h8a2 2 0 0 1 2 2v16"/><path d="M10 8h4M12 8v6"/><path d="M4 21h16"/></svg>',
   seat: '<svg viewBox="0 0 24 24"><path d="M7 3v9a2 2 0 0 0 2 2h7l2 6M7 14l-1 6M9 9h6"/></svg>',
+  sofa: '<svg viewBox="0 0 24 24"><path d="M5 11V8a3 3 0 0 1 3-3h8a3 3 0 0 1 3 3v3"/><path d="M3 13a2 2 0 0 1 4 0v2h10v-2a2 2 0 0 1 4 0v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4ZM6 19v2M18 19v2"/></svg>',
   moon: '<svg viewBox="0 0 24 24"><path d="M20 14.5A8 8 0 1 1 9.5 4a6.5 6.5 0 0 0 10.5 10.5Z"/></svg>',
   calendar: '<svg viewBox="0 0 24 24"><rect x="3.5" y="5" width="17" height="15" rx="3"/><path d="M3.5 10h17M8 3v4M16 3v4"/></svg>',
   sparkle: '<svg viewBox="0 0 24 24"><path d="M12 3c.6 4.2 2.8 6.4 7 7-4.2.6-6.4 2.8-7 7-.6-4.2-2.8-6.4-7-7 4.2-.6 6.4-2.8 7-7Z"/><path d="M19 3v3M17.5 4.5h3"/></svg>',
@@ -762,12 +789,16 @@ const NI = {
 async function showWhatsNew(force = false) {
   const { CHANGELOG, WELCOME } = await import('./changelog.js');
   const latest = CHANGELOG[0].version;
+  const latestHash = String(JSON.stringify(CHANGELOG[0].items).split('').reduce((h, ch) => (h * 31 + ch.charCodeAt(0)) | 0, 7));
   const seen = +localStorage.getItem(NEWS_KEY) || 0;
-  if (!force && seen >= latest) return;
+  const changedLatest = seen === latest && localStorage.getItem(NEWS_KEY + '.hash') !== latestHash;
+  const markSeen = () => { localStorage.setItem(NEWS_KEY, String(latest)); localStorage.setItem(NEWS_KEY + '.hash', latestHash); };
+  if (!force && seen > latest) { markSeen(); return; }
+  if (!force && seen === latest && !changedLatest) return;
   let title, sub, items;
   if (!seen && !force) { title = WELCOME.title; sub = 'Deine persönliche Bus- & Bahn-App für Vorarlberg'; items = WELCOME.items; }
   else {
-    const news = force ? CHANGELOG.slice(0, 1) : CHANGELOG.filter((c) => c.version > seen);
+    const news = force || changedLatest ? CHANGELOG.slice(0, 1) : CHANGELOG.filter((c) => c.version > seen);
     title = 'Was ist neu'; sub = news[0].title; items = news.flatMap((c) => c.items);
   }
   const root = document.createElement('div');
@@ -782,7 +813,7 @@ async function showWhatsNew(force = false) {
     </div>`;
   document.body.appendChild(root);
   const close = () => {
-    haptic(); localStorage.setItem(NEWS_KEY, String(latest));
+    haptic(); markSeen();
     root.classList.add('out'); setTimeout(() => root.remove(), 380);
   };
   $('[data-ok]', root).onclick = close;

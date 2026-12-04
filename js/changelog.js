@@ -1,18 +1,29 @@
-// „Was ist neu“: Neueste Version oben. Bei jedem Update einen Eintrag ergänzen –
-// die App zeigt beim nächsten Öffnen automatisch alle Einträge, die man noch nicht gesehen hat.
-// icon: route | train | seat | platform | clock | moon | search | calendar | sparkle | star
+// „Was ist neu“: Neueste Version oben.
+// REGEL: Jedes Update mit neuen/geänderten Funktionen bekommt einen NEUEN Eintrag mit höherer `version`.
+// Die App zeigt beim nächsten Öffnen alle Einträge, die man noch nicht gesehen hat
+// (und den obersten nochmals, falls sein Inhalt nachträglich geändert wurde).
+// icon: route | train | seat | sofa | platform | clock | moon | search | calendar | sparkle | star
 
 export const CHANGELOG = [
   {
-    version: 3,
+    version: 4,
     date: '2026-12-04',
-    title: 'Züge, Steige & mehr',
+    title: 'Züge & bequemere Routen',
     items: [
       ['train', 'Züge sind da', 'S-Bahn, REX, Railjet & Co. in Vorarlberg fahren jetzt mit – in Abfahrten und Routen, mit Gleis.'],
+      ['sofa', 'Nicht nur die schnellste', 'Die Suche zeigt jetzt auch Verbindungen ohne oder mit nur einem Umstieg – z. B. gemütlich mit dem 186er. Oben kannst du filtern.'],
       ['seat', 'Sitzen bleiben', 'Wechselt nur die Liniennummer (z. B. 186 → 181), zählt das nicht mehr als Umstieg.'],
+      ['clock', '5-Minuten-Schritte', 'Bei der Zeitauswahl springt − / + jetzt um 5 Minuten, dazu gibt es Schnellknöpfe.'],
+    ],
+  },
+  {
+    version: 3,
+    date: '2026-12-04',
+    title: 'Steige, Details & mehr',
+    items: [
       ['platform', 'Steig & Gleis', 'Tippe auf eine Verbindung: Du siehst jeden Schritt, Steig bzw. Gleis, Umstiegszeit und alle Halte.'],
       ['route', 'Route zuerst', 'Die Routensuche ist jetzt der erste Tab und öffnet beim Start.'],
-      ['clock', 'Neue Zeitauswahl', 'Tag und Uhrzeit in 5-Minuten-Schritten wählen, übernommen wird erst mit „Übernehmen“.'],
+      ['clock', 'Neue Zeitauswahl', 'Tag und Uhrzeit in Ruhe wählen, übernommen wird erst mit „Übernehmen“.'],
       ['moon', 'Auch spätabends', 'Fährt heute nichts mehr, siehst du sofort die ersten Verbindungen am nächsten Morgen.'],
     ],
   },

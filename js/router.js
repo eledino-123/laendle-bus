@@ -45,7 +45,7 @@ function endpoints(spec, max) {
   return near;
 }
 
-function scan(w, origin, dest, t0) {
+function scanFast(w, origin, dest, t0) {
   const fp = getFootpaths();
   const n = D.stations.length;
   const S = new Float64Array(n).fill(Infinity);
@@ -117,12 +117,87 @@ function scan(w, origin, dest, t0) {
 }
 
 /**
+ * Wie scan(), aber höchstens `K` Fahrten (Weiterfahrten im selben Fahrzeug zählen als eine).
+ * Rundenbasiert: Runde r kennt die früheste Ankunft mit ≤ r Fahrten.
+ */
+function scanK(w, origin, dest, t0, K) {
+  const fp = getFootpaths();
+  const n = D.stations.length;
+  const isOriginStation = origin.station !== undefined;
+  const S0 = new Float64Array(n).fill(Infinity); const J0 = new Array(n); const R0 = new Uint8Array(n); // R = per Fahrt erreicht
+  for (const [st, dur] of endpoints(origin, ACCESS_MAX)) {
+    if (t0 + dur < S0[st]) { S0[st] = t0 + dur; J0[st] = dur === 0 && isOriginStation ? null : { walk: true, from: -1, dur, at: t0 }; }
+  }
+  if (isOriginStation) for (const [o, dur] of fp[origin.station]) if (t0 + dur < S0[o]) { S0[o] = t0 + dur; J0[o] = { walk: true, from: origin.station, dur, at: t0 }; }
+  const egress = new Map(endpoints(dest, ACCESS_MAX));
+  let best = Infinity, bestSt = -1, bestR = -1;
+  const rounds = [{ S: S0, J: J0 }];
+  let Sp = S0, Rp = R0;
+  const c = w.c;
+  let lo = 0, hi = w.n;
+  while (lo < hi) { const m = (lo + hi) >> 1; if (c[m * 5 + 2] < t0) lo = m + 1; else hi = m; }
+  for (let r = 1; r <= K; r++) {
+    const S = Float64Array.from(Sp); const R = Uint8Array.from(Rp); const J = new Array(n);
+    const T = new Int32Array(w.trips.length).fill(-1);
+    const check = (st) => { const e = egress.get(st); if (e !== undefined && S[st] + e < best) { best = S[st] + e; bestSt = st; bestR = r; } };
+    for (let i = lo; i < w.n; i++) {
+      const dep = c[i * 5 + 2];
+      if (dep > best) break;
+      const a = c[i * 5], b = c[i * 5 + 1], arr = c[i * 5 + 3], trip = c[i * 5 + 4];
+      if (T[trip] === -1) {
+        const pv = w.trips[trip].prev;
+        if (pv >= 0 && T[pv] !== -1) T[trip] = T[pv];
+        else {
+          if (Sp[a] === Infinity) continue;
+          const ready = Rp[a] ? Sp[a] + MIN_CHANGE : Sp[a];
+          if (ready > dep) continue;
+          T[trip] = i;
+        }
+      }
+      if (arr < S[b]) {
+        S[b] = arr; R[b] = 1; J[b] = { enter: T[trip], exit: i }; check(b);
+        for (const [o, dur] of fp[b]) if (arr + dur < S[o]) { S[o] = arr + dur; R[o] = 0; J[o] = { walk: true, from: b, dur, at: arr }; check(o); }
+      }
+    }
+    rounds.push({ S, J });
+    Sp = S; Rp = R;
+  }
+  if (bestSt < 0) return null;
+
+  const legs = []; let cur = bestSt, r = bestR, guard = 0;
+  while (guard++ < 80 && r >= 0) {
+    const j = rounds[r].J[cur];
+    if (j === undefined) { if (r === 0) return null; r--; continue; } // Wert aus früherer Runde übernommen
+    if (j === null) break;
+    if (j.walk) {
+      legs.unshift({ walk: true, from: j.from, to: cur, dep: j.at, arr: j.at + j.dur });
+      if (j.from === -1) break;
+      cur = j.from;
+    } else {
+      const e = j.enter, x = j.exit;
+      const first = c[e * 5 + 4], last = c[x * 5 + 4]; const chain = [first];
+      for (let t = first, g = 0; t !== last && g < 10; g++) { t = w.trips[t].next; if (t < 0) break; chain.push(t); }
+      legs.unshift({ trip: first, chain, from: c[e * 5], to: c[x * 5 + 1], dep: c[e * 5 + 2], arr: c[x * 5 + 3] });
+      cur = c[e * 5]; r--;
+    }
+  }
+  const eg = egress.get(bestSt);
+  if (dest.station === undefined) legs.push({ walk: true, from: bestSt, to: -2, dep: rounds[bestR].S[bestSt], arr: rounds[bestR].S[bestSt] + eg });
+  if (legs.length > 1 && legs[0].walk) {
+    const d = legs[0].arr - legs[0].dep; legs[0].arr = legs[1].dep - 60; legs[0].dep = legs[0].arr - d;
+  }
+  return legs;
+}
+
+/**
  * Bis zu `count` Verbindungen ab Zeitpunkt.
+ * opts.maxRides: höchstens so viele Fahrten (1 = direkt, 2 = max. 1 Umstieg)
  * from/to: { station: idx } oder { lat, lon }
  */
-export async function findJourneys(from, to, base, t0, count = 5) {
+export async function findJourneys(from, to, base, t0, count = 5, opts = {}) {
   const w = await getWindow(base);
   if (w.missing) return { missing: true, list: [] };
+  const scan = opts.maxRides ? (w2, f, d, t) => scanK(w2, f, d, t, opts.maxRides) : scanFast;
   const list = []; let t = t0; const seen = new Set();
   const firstDep = (lg) => { const r = lg.find((l) => !l.walk); return r ? r.dep - (lg[0].walk ? lg[0].arr - lg[0].dep : 0) : lg[0].dep; };
   for (let k = 0; k < count * 2 && list.length < count; k++) {
