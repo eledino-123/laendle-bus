@@ -6,6 +6,18 @@
 
 export const CHANGELOG = [
   {
+    version: 14,
+    date: '2026-12-15',
+    title: 'Neue App: HelpCam',
+    app: { name: 'HelpCam', url: 'https://eledino-123.github.io/helpcam/', icon: 'icons/helpcam.png', tagline: 'Die Kamera, die dein bestes Foto findet', button: 'HelpCam ausprobieren' },
+    items: [
+      ['sparkle', 'Findet dein bestes Foto', 'Tippe auf ✦, halte kurz still – HelpCam scannt die Szene und markiert den schönsten Bildausschnitt mit einem gelben Rahmen.'],
+      ['route', 'Zeigt dir, wie du das Handy hältst', '„Bewege dein Handy nach rechts“ – bis das Motiv perfekt in der Mitte ist. Dann zoomt die App selbst rein und gibt dir einen Tipp zum Licht.'],
+      ['star', 'Looks, Rahmen & Galerie', '10 Looks, Effekte und Polaroid-Rahmen. In der Galerie siehst du „Was ich sehe / was ich aufnehme“.'],
+      ['home', 'Auf den Home-Bildschirm', 'Öffne HelpCam mit dem Knopf unten und füge sie wie Ländle Bus über Teilen → „Zum Home-Bildschirm“ hinzu.'],
+    ],
+  },
+  {
     version: 13,
     date: '2026-12-04',
     title: 'Realistischere Gehzeiten',

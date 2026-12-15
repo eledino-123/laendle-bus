@@ -1036,8 +1036,10 @@ async function showWhatsNew(force = false) {
     title = 'Was ist neu';
     sub = force ? 'Die letzten Updates' : news.length > 1 ? `${news.length} Updates seit deinem letzten Besuch` : news[0].title;
     const fmtD = (d) => new Date(d + 'T12:00').toLocaleDateString('de-AT', { day: 'numeric', month: 'long' });
-    groups = news.map((c) => ({ head: news.length > 1 ? `<span class="news-v">Update ${c.version}</span><span class="news-vt">${esc(c.title)}</span><span class="news-vd">${esc(fmtD(c.date))}</span>` : '', items: c.items }));
+    groups = news.map((c) => ({ head: news.length > 1 ? `<span class="news-v">Update ${c.version}</span><span class="news-vt">${esc(c.title)}</span><span class="news-vd">${esc(fmtD(c.date))}</span>` : '', items: c.items, app: c.app }));
   }
+  // Neue App vorstellen: Karte + Knopf, der direkt zur App führt
+  const app = (groups.find((g) => g.app) || {}).app;
   let n = 0; const stag = () => Math.min(n++, 10); // Animation gestaffelt, aber nicht ewig
   const root = document.createElement('div');
   root.className = 'news-root';
@@ -1047,8 +1049,10 @@ async function showWhatsNew(force = false) {
       <div class="news-badge">${NI.sparkle}</div>
       <h2>${esc(title)}</h2><p class="news-sub">${esc(sub)}</p>
       <div class="news-list">${groups.map((g) => (g.head ? `<div class="news-head" style="--i:${stag()}">${g.head}</div>` : '') +
+        (g.app ? `<a class="news-app" style="--i:${stag()}" href="${esc(g.app.url)}" target="_blank" rel="noopener"><img src="${esc(g.app.icon)}" alt=""><div><b>${esc(g.app.name)}</b><small>${esc(g.app.tagline)}</small></div><span>Öffnen</span></a>` : '') +
         g.items.map(([ic, h, txt]) => `<div class="news-item" style="--i:${stag()}"><span class="ico">${NI[ic] || NI.sparkle}</span><div><b>${esc(h)}</b><div class="meta">${esc(txt)}</div></div></div>`).join('')).join('')}</div>
-      <button class="btn" data-ok style="--i:${stag()}">Los geht’s</button>
+      ${app ? `<a class="btn news-go" href="${esc(app.url)}" target="_blank" rel="noopener" style="--i:${stag()}">${esc(app.button)}</a>` : ''}
+      <button class="btn ${app ? 'news-later' : ''}" data-ok style="--i:${stag()}">${app ? 'Später' : 'Los geht’s'}</button>
     </div>`;
   document.body.appendChild(root); lockScroll();
   const close = () => {
@@ -1056,6 +1060,7 @@ async function showWhatsNew(force = false) {
     root.classList.add('out'); setTimeout(() => { root.remove(); unlockScroll(); }, 380);
   };
   $('[data-ok]', root).onclick = close;
+  root.querySelectorAll('a[target]').forEach((a) => a.addEventListener('click', markSeen)); // Link zur neuen App: gilt als gesehen
   $('.news-bg', root).onclick = close;
 }
 

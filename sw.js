@@ -6,7 +6,7 @@ const DATA = 'data-v1';
 const FILES = [
   './', 'index.html', 'manifest.webmanifest', 'css/app.css',
   'js/app.js', 'js/data.js', 'js/router.js', 'js/realtime.js', 'js/settings.js', 'js/gtfs-build.js', 'js/demo.js', 'js/places.js', 'js/changelog.js',
-  'icons/icon.svg', 'icons/icon-192.png', 'icons/apple-touch-icon.png',
+  'icons/icon.svg', 'icons/icon-192.png', 'icons/apple-touch-icon.png', 'icons/helpcam.png',
 ];
 
 self.addEventListener('install', (e) => {
