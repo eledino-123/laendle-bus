@@ -157,7 +157,7 @@ def scatter(p,per,s,cap):
     for _ in range(n*4):
         x,z=random.uniform(a,c),random.uniform(b,d)
         if o<n and p.contains(Point(x,z)) and free(x,z) and not wet(x,z): trees.append((x,z,s));o+=1
-for p,d in wood: scatter(p,d,2,1500)
+for p,d in wood: scatter(p,d*.42,2,4200)
 for a,k,p in area:
     if k=='o': scatter(p,110,0,200)
 for g in random.sample(bg,min(1500,len(bg))):       # Gartenbäume
@@ -172,7 +172,7 @@ out=dict(box=[round(v,1) for v in(X0,Z0,X1,Z1)],base=round(BASE,1),grid=[G,nx,nz
  nodes=[round(v,1) for p in xy for v in p],lift=[round(a-b,1) for a,b in zip(Y,gy)],ways=ways,buildings=bl,
  areas=[[k]+[fl(p.simplify(.8).exterior.coords)] for a,k,p in area],water=[[fl(p.simplify(.8).exterior.coords)]+[fl(i.coords) for i in p.interiors] for p in wat],
  lines=lin,trees=[v for t in trees for v in(round(t[0],1),round(t[1],1),t[2])],stops=stops,border=fl(polys(mb[0])[0].simplify(3).exterior.coords) if mb else [])
-dst=os.path.join(os.path.dirname(os.path.abspath(__file__)),'data.json')
+dst=os.path.join(os.path.dirname(os.path.abspath(__file__)),'..','data.json')
 json.dump(out,open(dst,'w'),ensure_ascii=False,separators=(',',':'))
 print('KB',os.path.getsize(dst)//1024,'Häuser',len(bl),'Giebel',sum('r' in b for b in bl),'Wege',len(ways),'fahrbar',sum(w['d'] for w in ways),'Bäume',len(trees),'Brückenkreuzungen',lifted,'maxLift',max(out['lift']))
 print('Höhe',BASE,H.min(),H.max(),'Fern',min(far),max(far)); print('Stops',sorted({s[0] for s in stops})); print('Gemeindegrenze',len(out['border']))

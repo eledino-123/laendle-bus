@@ -1,69 +1,65 @@
 <!DOCTYPE html>
 <html lang="de"><head><meta charset="utf-8">
 <title>Mäder-Fahrt</title>
-<meta name="claude:search" content="Ein 3D-Fahrspiel im Browser durch das Dorf Mäder in Vorarlberg. Man fährt mit Kleinwagen, Kombi oder Landbus über das echte Straßennetz, bringt Fahrgäste ans Ziel und verdient Geld für neue Fahrzeuge. Heller Low-Poly-Stil mit blau-weißen Ortstafeln, Minikarte, Tageszeiten und Regen.">
+<meta name="claude:search" content="Ein 3D-Fahrspiel im Browser durch das Dorf Mäder in Vorarlberg. Man fährt mit Kleinwagen, Kombi oder Landbus über das echte Straßennetz, bringt Fahrgäste ans Ziel und verdient Geld für neue Fahrzeuge. Realistische Dämmerungsstimmung mit nassen Straßen, Nebel, Straßenlampen, Cockpitansicht, Minikarte, Tageszeiten und Regen.">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,user-scalable=no">
+<script type="importmap">{"imports":{"three":"./lib/three.module.min.js"}}</script>
 <style>
-:root{--b:#0a4a9c;--w:#fff;--ink:#10203a;--r:#d5232b;--t:env(safe-area-inset-top,0px);--u:env(safe-area-inset-bottom,0px);--l:env(safe-area-inset-left,0px);--q:env(safe-area-inset-right,0px)}
+@font-face{font-family:"Sofia Sans Condensed";font-weight:600;src:url(schrift/600.woff2) format("woff2")}
+@font-face{font-family:"Sofia Sans Condensed";font-weight:800;src:url(schrift/800.woff2) format("woff2")}
+:root{--b:#0b4ea2;--p:rgba(10,13,20,.62);--l1:rgba(255,255,255,.14);--r:#f0441f;--t:env(safe-area-inset-top,0px);--u:env(safe-area-inset-bottom,0px);--l:env(safe-area-inset-left,0px);--q:env(safe-area-inset-right,0px)}
 *{box-sizing:border-box}
-html,body{margin:0;height:100%;overflow:hidden;background:#a9cbe0;color:var(--ink);font:600 16px/1.4 "DIN Alternate","Bahnschrift","Barlow","Roboto Condensed","Arial Narrow",Arial,sans-serif;color-scheme:light;touch-action:none;user-select:none;-webkit-user-select:none}
+html,body{margin:0;height:100%;overflow:hidden;background:#0a0d14;color:#fff;font:600 17px/1.35 "Sofia Sans Condensed","Arial Narrow",Arial,sans-serif;color-scheme:dark;touch-action:none;user-select:none;-webkit-user-select:none}
 #c{position:fixed;inset:0;width:100%;height:100%;display:block}
+#blende{position:fixed;inset:0;background:#0a0d14;transition:opacity 1.4s;pointer-events:none}#blende.weg{opacity:0}
 button{font:inherit;color:inherit;border:0;cursor:pointer;min-height:44px}
-button:focus-visible{outline:3px solid var(--r);outline-offset:2px}
+button:focus-visible{outline:3px solid #fff;outline-offset:2px}
 [hidden]{display:none!important}
-.p{background:var(--w);border-radius:8px;box-shadow:0 2px 10px #10203a40}
-/* Start */
-#start{position:fixed;inset:0;overflow:auto;display:flex;align-items:flex-end;padding:calc(20px + var(--t)) calc(20px + var(--q)) calc(20px + var(--u)) calc(20px + var(--l));touch-action:pan-y}
-#card{width:min(430px,100%);margin:auto 0 0}
-.tafel{background:var(--w);border:9px solid var(--b);border-radius:12px;padding:12px 22px 14px;text-align:center;box-shadow:0 6px 24px #10203a55}
-.tafel h1{margin:0;font-size:clamp(52px,14vw,76px);line-height:1;font-weight:700}
-.tafel p{margin:4px 0 0;font-size:18px}
-#card .p{margin-top:12px;padding:14px}
-#cars{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}
-#cars button{background:#eaf0f8;border-radius:6px;padding:8px 4px;line-height:1.2}
-#cars button small{display:block;font-weight:500;font-size:14px;margin-top:3px}
-#cars [aria-pressed=true],.seg [aria-pressed=true]{background:var(--b);color:#fff}
-.seg{display:flex;gap:8px;margin:8px 0 12px}.seg button{flex:1;background:#eaf0f8;border-radius:6px;min-width:0;padding:0 4px}
-#go{width:100%;background:var(--r);color:#fff;font-size:22px;border-radius:6px;min-height:56px}
-#go:disabled{background:#8a94a5}
-.hint{margin:10px 0 0;font-weight:500;font-size:14px}.lnk{background:none;display:block;text-decoration:underline;padding:0 4px}
-/* Anzeige */
+.p,#tools button{background:var(--p);border:1px solid var(--l1);border-radius:6px;backdrop-filter:blur(10px);-webkit-backdrop-filter:blur(10px)}
+#start{position:fixed;inset:0;overflow:auto;display:flex;padding:calc(24px + var(--t)) calc(28px + var(--q)) calc(24px + var(--u)) calc(28px + var(--l));touch-action:pan-y}
+#card{width:min(400px,100%);margin:auto 0 0}
+.tafel{display:inline-block;background:#fff;color:#111;border:9px solid var(--b);border-radius:12px;padding:6px 30px 10px;box-shadow:0 10px 40px #0009}
+.tafel h1{margin:0;font-size:clamp(60px,16vw,92px);line-height:.95;font-weight:800}
+.sub{margin:12px 0 14px;font-size:22px;text-shadow:0 1px 8px #000}
+#cars,.seg{display:grid;gap:6px;margin-bottom:6px;grid-template-columns:repeat(3,minmax(0,1fr))}#zeit{grid-template-columns:repeat(4,minmax(0,1fr))}.zwei{grid-template-columns:1fr 1fr}
+#cars button,.seg button{background:var(--p);border:1px solid var(--l1);border-radius:6px;padding:7px 4px;line-height:1.15;backdrop-filter:blur(10px);-webkit-backdrop-filter:blur(10px)}
+#cars small{display:block;font-size:15px;opacity:.75;margin-top:2px}
+#cars [aria-pressed=true],.seg [aria-pressed=true]{background:#fff;color:#111}
+#go{width:100%;background:var(--r);color:#fff;font-size:26px;font-weight:800;border-radius:6px;min-height:62px;margin-top:4px}#go:disabled{background:#2a2f3a;color:#aab2c0;font-size:20px}
+.hint{margin:10px 0 0;font-size:15px;text-shadow:0 1px 6px #000}.lnk{background:none;text-decoration:underline;padding:0;display:block}
 #hud{position:fixed;inset:0;pointer-events:none}#hud button{pointer-events:auto}
-#job{position:absolute;top:calc(12px + var(--t));left:calc(12px + var(--l));padding:9px 14px;max-width:min(330px,calc(100vw - 180px))}
-#job b{display:block;font-size:18px;line-height:1.2}#job span{font-weight:500;font-size:15px}
-#mini{position:absolute;top:calc(12px + var(--t));right:calc(12px + var(--q));width:140px;height:140px;border-radius:50%;border:4px solid var(--b);background:#dfe8d6;padding:0;overflow:hidden}
+#job{position:absolute;top:calc(14px + var(--t));left:calc(14px + var(--l));padding:9px 15px;max-width:min(330px,calc(100vw - 190px))}
+#job b{display:block;font-size:21px;font-weight:800;line-height:1.15}#job span{font-size:16px;opacity:.85}#geld{color:#ff9a6a}
+#mini{position:absolute;top:calc(14px + var(--t));right:calc(14px + var(--q));width:146px;height:146px;border-radius:50%;border:2px solid rgba(255,255,255,.35);background:#141a22;padding:0;overflow:hidden;box-shadow:0 4px 24px #0008}
 #mini canvas{width:100%;height:100%;display:block}
-#tools{position:absolute;top:calc(162px + var(--t));right:calc(12px + var(--q));display:grid;gap:8px;width:60px}
-#tools button{background:#fff;border-radius:8px;font-size:14px;box-shadow:0 2px 8px #10203a40;padding:0}
-#road{position:absolute;left:50%;bottom:calc(16px + var(--u));transform:translateX(-50%);background:var(--b);color:#fff;border:2px solid #fff;border-radius:6px;padding:5px 16px;white-space:nowrap;font-size:18px}
-#spd{position:absolute;right:calc(16px + var(--q));bottom:calc(16px + var(--u));display:flex;align-items:center;gap:10px;padding:8px 14px}
-#spd b{font-size:42px;line-height:1;min-width:2ch;text-align:right;font-variant-numeric:tabular-nums}
-#lim{width:46px;height:46px;border-radius:50%;border:6px solid var(--r);background:#fff;display:grid;place-items:center;font-size:19px}
-#msg{position:absolute;top:24%;left:50%;transform:translateX(-50%);padding:10px 20px;font-size:21px;text-align:center;opacity:0;transition:opacity .25s;max-width:90vw}#msg.on{opacity:1}
+#tools{position:absolute;top:calc(172px + var(--t));right:calc(14px + var(--q));display:grid;gap:6px;width:82px}#tools button{font-size:15px;padding:0 2px}
+#road{position:absolute;left:50%;bottom:calc(18px + var(--u));transform:translateX(-50%);background:var(--b);border:2px solid #fff;border-radius:5px;padding:3px 18px 4px;white-space:nowrap;font-size:20px;box-shadow:0 4px 18px #0007}
+#spd{position:absolute;right:calc(18px + var(--q));bottom:calc(16px + var(--u));display:flex;align-items:center;gap:10px;text-shadow:0 2px 12px #000}
+#spd b{font-size:72px;font-weight:800;line-height:.9;min-width:2ch;text-align:right;font-variant-numeric:tabular-nums}
+#lim{width:46px;height:46px;border-radius:50%;border:6px solid #d0151d;background:#fff;color:#111;display:grid;place-items:center;font-size:21px;font-weight:800;text-shadow:none}
+#msg{position:absolute;top:24%;left:50%;transform:translateX(-50%);padding:10px 22px;font-size:24px;font-weight:800;text-align:center;opacity:0;transition:opacity .25s;max-width:90vw}#msg.on{opacity:1}
 .touch,.tc{display:none}
-@media(pointer:coarse){.kb{display:none}.tc{display:inline}.touch{display:flex;position:absolute;bottom:calc(74px + var(--u));gap:12px}.touch button{width:76px;height:76px;border-radius:50%;background:#ffffffc8;font-size:26px}#spd{bottom:auto;top:calc(12px + var(--t));right:calc(164px + var(--q));padding:4px 8px;display:none}
-#tl{left:calc(16px + var(--l))}#tr{right:calc(16px + var(--q))}#spd{display:flex;top:auto;bottom:calc(12px + var(--u));right:calc(12px + var(--q))}#spd b{font-size:28px}#lim{width:36px;height:36px;border-width:5px;font-size:15px}#road{left:calc(12px + var(--l));transform:none;font-size:15px;max-width:55vw;overflow:hidden;text-overflow:ellipsis}}
-#map,#info{position:fixed;inset:0;background:#dfe8d6}#map canvas{width:100%;height:100%;display:block;touch-action:none}
-.x{position:absolute;top:calc(12px + var(--t));right:calc(12px + var(--q));background:var(--b);color:#fff;border-radius:8px;padding:0 18px}
-#info{background:#10203a99;display:grid;place-items:center;padding:20px}#info .p{padding:20px;max-width:520px;font-weight:500;max-height:85vh;overflow:auto;user-select:text}
-#info h2{margin:0 0 8px;font-size:26px}#info a{color:var(--b)}#info .x{position:static;margin-top:6px}
-@media(max-height:560px){#tools{top:calc(12px + var(--t));right:calc(164px + var(--q));width:auto;grid-template-columns:repeat(5,58px);gap:5px}#job{max-width:calc(100vw - 510px);min-width:170px}#mini{width:120px;height:120px}}
-@media(max-height:560px) and (max-width:700px){#tools{grid-template-columns:repeat(3,58px)}#job{max-width:190px}}
-@media(prefers-reduced-motion:reduce){#msg{transition:none}}
+@media(pointer:coarse){.kb{display:none}.tc{display:inline}.touch{display:flex;position:absolute;bottom:calc(70px + var(--u));gap:12px}.touch button{width:76px;height:76px;border-radius:50%;background:rgba(10,13,20,.45);border:1px solid rgba(255,255,255,.35);font-size:24px}
+#tl{left:calc(16px + var(--l))}#tr{right:calc(16px + var(--q))}#spd{right:calc(16px + var(--q));bottom:calc(12px + var(--u))}#spd b{font-size:42px}#lim{width:38px;height:38px;border-width:5px;font-size:17px}#road{left:calc(14px + var(--l));transform:none;font-size:17px;max-width:52vw;overflow:hidden;text-overflow:ellipsis}}
+#map,#info{position:fixed;inset:0;background:#141a22}#map canvas{width:100%;height:100%;display:block;touch-action:none}
+.x{position:absolute;top:calc(14px + var(--t));right:calc(14px + var(--q));background:#fff;color:#111;border-radius:6px;padding:0 20px}
+#info{background:#05070bcc;display:grid;place-items:center;padding:20px}#info .p{background:#12161f;padding:22px;max-width:540px;max-height:85vh;overflow:auto;user-select:text;font-size:16px}#info h2{margin:0 0 8px;font-size:28px;font-weight:800}#info a{color:#8fc0ff}#info .x{position:static;margin-top:6px}
+@media(max-height:560px){#tools{top:calc(14px + var(--t));right:calc(150px + var(--q));width:auto;grid-template-columns:repeat(3,76px)}#mini{width:122px;height:122px}#job{max-width:calc(100vw - 420px);min-width:170px}#start{align-items:flex-start}.tafel h1{font-size:48px}.sub{display:none}#card{margin-top:auto}#card>*{margin-top:6px}}
+@media(prefers-reduced-motion:reduce){#msg,#blende{transition:none}}
 </style></head><body>
-<canvas id="c" aria-label="3D-Ansicht von Mäder"></canvas>
+<canvas id="c" aria-label="3D-Ansicht von Mäder"></canvas><div id="blende"></div>
 <div id="start"><div id="card">
- <div class="tafel"><h1>Mäder</h1><p>Fahr durch unser Dorf</p></div>
- <div class="p"><div id="cars"></div>
-  <div class="seg" id="zeit"></div>
-  <button id="go" disabled>Lädt …</button>
-  <p class="hint"><span class="kb">Fahren mit WASD oder Pfeiltasten, Leertaste bremst. C Kamera, M Karte, H Hupe, R zurück auf die Straße.</span><span class="tc">Links lenken, rechts Gas und Bremse. Tippe auf die Minikarte für den ganzen Ort.</span> <button class="lnk" id="q">Quellen</button></p></div>
+ <div class="tafel"><h1>Mäder</h1></div>
+ <p class="sub">Das Fahrspiel für unser Dorf im Rheintal</p>
+ <div id="cars"></div><div class="seg" id="zeit"></div><div class="seg zwei"><button id="sr">Regen an</button><button id="gq">Grafik</button></div>
+ <button id="go" disabled>Lädt Karte …</button>
+ <p class="hint"><span class="kb">WASD oder Pfeiltasten, Leertaste bremst, C Kamera und Cockpit, M Karte, H Hupe, R zurück auf die Straße</span><span class="tc">Links lenken, rechts Gas und Bremse. Tippe auf die Minikarte für den ganzen Ort.</span> <button class="lnk" id="q">Quellen</button></p>
 </div></div>
 <div id="hud" hidden>
- <div id="job" class="p"><b></b><span></span></div>
+ <div id="job" class="p"><b></b><span></span> <span id="geld"></span></div>
  <button id="mini" aria-label="Karte öffnen"><canvas width="280" height="280"></canvas></button>
- <div id="tools"><button id="bk">Kamera</button><button id="bz">Tag</button><button id="br">Regen</button><button id="bt">Ton an</button><button id="bg">Garage</button></div>
- <div id="road"></div><div id="spd" class="p"><b>0</b><span>km/h</span><div id="lim">50</div></div>
+ <div id="tools"><button id="bk">Kamera</button><button id="bz">Tag</button><button id="br">Regen</button><button id="bt">Ton an</button><button id="bq">Hoch</button><button id="bg">Garage</button></div>
+ <div id="road"></div><div id="spd"><b>0</b><span>km/h</span><div id="lim">50</div></div>
  <div id="msg" class="p" role="status"></div>
  <div class="touch" id="tl"><button data-k="l" aria-label="Links">◀</button><button data-k="r" aria-label="Rechts">▶</button></div>
  <div class="touch" id="tr"><button data-k="d" aria-label="Bremsen und rückwärts">▼</button><button data-k="u" aria-label="Gas">▲</button></div>
@@ -71,7 +67,7 @@ button:focus-visible{outline:3px solid var(--r);outline-offset:2px}
 <div id="map" hidden><canvas></canvas><button class="x" id="mx">Schließen</button></div>
 <div id="info" hidden><div class="p"><h2>Quellen</h2>
 <p>Straßen, Haltestellen, Häuser, Gewässer und Wälder: © <a href="https://www.openstreetmap.org/copyright">OpenStreetMap-Mitwirkende</a> (ODbL) und <a href="https://docs.overturemaps.org/attribution/">Overture Maps Foundation</a>.</p>
-<p>Gelände: Terrain Tiles (AWS Open Data), <a href="https://github.com/tilezen/joerd/blob/master/docs/attribution.md">Herkunft der Höhendaten</a>. 3D-Bibliothek: three.js (MIT).</p>
-<p>Fassaden, Farben, Gartenbäume und teils auch Haushöhen sind frei gestaltet. Privates Fanprojekt, keine offizielle Seite der Gemeinde.</p><button class="x" id="ix">Schließen</button></div></div>
+<p>Gelände: Terrain Tiles (AWS Open Data), <a href="https://github.com/tilezen/joerd/blob/master/docs/attribution.md">Herkunft der Höhendaten</a>. 3D-Bibliothek: three.js (MIT). Schrift: Sofia Sans Condensed (OFL).</p>
+<p>Autos, Texturen, Fassaden, Farben, Gartenbäume und teils auch Haushöhen sind selbst gestaltet. Privates Fanprojekt, keine offizielle Seite der Gemeinde.</p><button class="x" id="ix">Schließen</button></div></div>
 <script type="module" src="game.js"></script>
 </body></html>
