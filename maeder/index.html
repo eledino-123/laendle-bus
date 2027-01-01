@@ -1,7 +1,7 @@
 <!DOCTYPE html>
 <html lang="de"><head><meta charset="utf-8">
 <title>Mäder-Fahrt</title>
-<meta name="claude:search" content="Ein 3D-Fahrspiel im Browser durch das Dorf Mäder in Vorarlberg. Man fährt mit Kleinwagen, Kombi oder Landbus über das echte Straßennetz, bringt Fahrgäste ans Ziel und verdient Geld für neue Fahrzeuge. Realistische Dämmerungsstimmung mit nassen Straßen, Nebel, Straßenlampen, Cockpitansicht, Minikarte, Tageszeiten und Regen.">
+<meta name="claude:search" content="Ein 3D-Fahrspiel im Browser durch das Dorf Mäder in Vorarlberg. Man fährt mit Kleinwagen, Kombi oder Landbus über das echte Straßennetz, findet jedes Haus über Straße und Hausnummer, bringt Fahrgäste ans Ziel und verdient Geld für neue Fahrzeuge. Realistische Dämmerungsstimmung mit nassen Straßen, Nebel, Straßenlampen, Cockpitansicht, Minikarte, Tageszeiten und Regen.">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,user-scalable=no">
 <script type="importmap">{"imports":{"three":"./lib/three.module.min.js"}}</script>
 <style>
@@ -44,6 +44,11 @@ button:focus-visible{outline:3px solid #fff;outline-offset:2px}
 #map,#info{position:fixed;inset:0;background:#141a22}#map canvas{width:100%;height:100%;display:block;touch-action:none}
 .x{position:absolute;top:calc(14px + var(--t));right:calc(14px + var(--q));background:#fff;color:#111;border-radius:6px;padding:0 20px}
 #info{background:#05070bcc;display:grid;place-items:center;padding:20px}#info .p{background:#12161f;padding:22px;max-width:540px;max-height:85vh;overflow:auto;user-select:text;font-size:16px}#info h2{margin:0 0 8px;font-size:28px;font-weight:800}#info a{color:#8fc0ff}#info .x{position:static;margin-top:6px}
+.breit{width:100%;border-radius:6px;padding:8px;margin-bottom:6px}#such .breit{background:rgba(255,255,255,.1);border:1px solid var(--l1)}#such #sm{background:#1f8a47}#such #sm[aria-pressed=true]{background:#17593280}
+#such{position:fixed;inset:0;pointer-events:none;display:flex;padding:calc(18px + var(--t)) calc(18px + var(--q)) calc(18px + var(--u)) calc(18px + var(--l))}#such .p{pointer-events:auto;width:min(360px,100%);margin:auto 0 0;padding:14px 16px 8px;max-height:100%;overflow:auto;touch-action:pan-y}#such h2{margin:0 0 8px;font-size:26px;font-weight:800;line-height:1}
+.sz{display:grid;grid-template-columns:1fr 96px;gap:8px;margin-bottom:8px}.sz label{font-size:15px}.sz select{display:block;width:100%;font:inherit;font-size:18px;min-height:44px;color:#111;background:#fff;border:0;border-radius:6px;padding:0 8px}
+.fz{display:flex;flex-wrap:wrap;gap:5px;margin-bottom:7px}.fz span{width:100%;font-size:15px;opacity:.85}.fz button{width:28px;height:28px;min-height:0;border-radius:5px;border:2px solid #0006}.fz button.tx{width:auto;padding:0 9px;background:#fff2;font-size:15px}.fz [aria-pressed=true]{outline:3px solid #fff;outline-offset:1px}
+@media(orientation:portrait){#such .p{max-height:52%}.fz{flex-wrap:nowrap;overflow-x:auto;align-items:center;padding:4px}.fz span{width:82px;flex:none}.fz button{flex:none}}
 @media(max-height:560px){#tools{top:calc(14px + var(--t));right:calc(150px + var(--q));width:auto;grid-template-columns:repeat(3,76px)}#mini{width:122px;height:122px}#job{max-width:calc(100vw - 420px);min-width:170px}#start{align-items:flex-start}.tafel h1{font-size:48px}.sub{display:none}#card{margin-top:auto}#card>*{margin-top:6px}}
 @media(prefers-reduced-motion:reduce){#msg,#blende{transition:none}}
 </style></head><body>
@@ -52,22 +57,33 @@ button:focus-visible{outline:3px solid #fff;outline-offset:2px}
  <div class="tafel"><h1>Mäder</h1></div>
  <p class="sub">Das Fahrspiel für unser Dorf im Rheintal</p>
  <div id="cars"></div><div class="seg" id="zeit"></div><div class="seg zwei"><button id="sr">Regen an</button><button id="gq">Grafik</button></div>
+ <button id="sh" class="p breit">Mein Haus finden</button>
  <button id="go" disabled>Lädt Karte …</button>
- <p class="hint"><span class="kb">WASD oder Pfeiltasten, Leertaste bremst, C Kamera und Cockpit, M Karte, H Hupe, R zurück auf die Straße</span><span class="tc">Links lenken, rechts Gas und Bremse. Tippe auf die Minikarte für den ganzen Ort.</span> <button class="lnk" id="q">Quellen</button></p>
+ <p class="hint"><span class="kb">WASD oder Pfeiltasten, Leertaste bremst, C Kamera und Cockpit, M Karte, F Haus finden, H Hupe, R zurück auf die Straße</span><span class="tc">Links lenken, rechts Gas und Bremse. Tippe auf die Minikarte für den ganzen Ort.</span> <button class="lnk" id="q">Quellen</button></p>
 </div></div>
 <div id="hud" hidden>
  <div id="job" class="p"><b></b><span></span> <span id="geld"></span></div>
  <button id="mini" aria-label="Karte öffnen"><canvas width="280" height="280"></canvas></button>
- <div id="tools"><button id="bk">Kamera</button><button id="bz">Tag</button><button id="br">Regen</button><button id="bt">Ton an</button><button id="bq">Hoch</button><button id="bg">Garage</button></div>
+ <div id="tools"><button id="bk">Kamera</button><button id="bz">Tag</button><button id="br">Regen</button><button id="bt">Ton an</button><button id="bq">Hoch</button><button id="bh">Haus</button><button id="bg">Garage</button></div>
  <div id="road"></div><div id="spd"><b>0</b><span>km/h</span><div id="lim">50</div></div>
  <div id="msg" class="p" role="status"></div>
  <div class="touch" id="tl"><button data-k="l" aria-label="Links">◀</button><button data-k="r" aria-label="Rechts">▶</button></div>
  <div class="touch" id="tr"><button data-k="d" aria-label="Bremsen und rückwärts">▼</button><button data-k="u" aria-label="Gas">▲</button></div>
 </div>
+<div id="such" hidden><div class="p">
+ <h2>Haus finden</h2>
+ <div class="sz"><label>Straße<select id="ss"></select></label><label>Nummer<select id="sn"></select></label></div>
+ <div class="zwei seg"><button id="sl">◀ Drehen</button><button id="sr3">Drehen ▶</button></div>
+ <button id="sm" class="breit">Das ist mein Haus</button>
+ <div id="gest" hidden></div>
+ <div class="zwei seg"><button id="sf">Davor starten</button><button id="sr2">Route dorthin</button></div>
+ <button id="sx" class="breit">Zurück</button>
+</div></div>
 <div id="map" hidden><canvas></canvas><button class="x" id="mx">Schließen</button></div>
 <div id="info" hidden><div class="p"><h2>Quellen</h2>
 <p>Straßen, Haltestellen, Häuser, Gewässer und Wälder: © <a href="https://www.openstreetmap.org/copyright">OpenStreetMap-Mitwirkende</a> (ODbL) und <a href="https://docs.overturemaps.org/attribution/">Overture Maps Foundation</a>.</p>
+<p>Grundrisse, Dachformen und -höhen, Dachfarben, Solaranlagen, Bäume, Hecken, Bodenflächen und Hausnummern: <a href="https://data.vorarlberg.gv.at">Land Vorarlberg, data.vorarlberg.gv.at</a> (Oberflächenmodell, Orthofoto 2025, Gebäudeflächen, Solardächer, Adressen), bearbeitet.</p>
 <p>Gelände: Terrain Tiles (AWS Open Data), <a href="https://github.com/tilezen/joerd/blob/master/docs/attribution.md">Herkunft der Höhendaten</a>. 3D-Bibliothek: three.js (MIT). Schrift: Sofia Sans Condensed (OFL).</p>
-<p>Autos, Texturen, Fassaden, Farben, Gartenbäume und teils auch Haushöhen sind selbst gestaltet. Privates Fanprojekt, keine offizielle Seite der Gemeinde.</p><button class="x" id="ix">Schließen</button></div></div>
+<p>Autos, Texturen, Wandfarben, Fenster und Schilder sind selbst gestaltet und entsprechen nicht immer dem echten Haus. Dein gemerktes Haus bleibt nur in diesem Browser gespeichert. Firmennamen dienen nur der Orientierung. Privates Fanprojekt, keine offizielle Seite der Gemeinde.</p><button class="x" id="ix">Schließen</button></div></div>
 <script type="module" src="game.js"></script>
 </body></html>

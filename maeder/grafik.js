@@ -6,16 +6,16 @@ export const R=new T.WebGLRenderer({canvas:canvasEl,antialias:false,powerPrefere
 R.shadowMap.enabled=true;R.shadowMap.type=T.PCFSoftShadowMap;R.toneMapping=T.NoToneMapping;R.autoClear=false;R.info.autoReset=false;
 export const scene=new T.Scene(),cam=new T.PerspectiveCamera(60,1,.12,32000);
 // Stufen: Auflösung, MSAA, Nebelschritte, Lampen, Schatten, Detailradius
-export const STUFEN=[{n:'Niedrig',px:.75,ms:0,st:8,la:3,sh:1024,rad:110,ao:0,ssr:12,gras:0},{n:'Mittel',px:1,ms:2,st:14,la:5,sh:2048,rad:170,ao:1,ssr:20,gras:2600},{n:'Hoch',px:1.5,ms:4,st:22,la:8,sh:4096,rad:240,ao:1,ssr:30,gras:7000}];
+export const STUFEN=[{n:'Niedrig',px:.75,ms:0,st:8,la:3,sh:1024,rad:110,fern:800,ao:0,ssr:12,gras:0},{n:'Mittel',px:1,ms:2,st:14,la:5,sh:2048,rad:170,fern:1700,ao:1,ssr:20,gras:2600},{n:'Hoch',px:1.5,ms:4,st:22,la:8,sh:4096,rad:240,fern:9e9,ao:1,ssr:30,gras:7000}];
 export const g={stufe:mobile?0:2,nass:0,zeit:0,t:0,lampen:[],head:new T.Vector3,headDir:new T.Vector3(0,0,1),headI:0,rueck:new T.Vector3,rueckI:0,innen:0};
 export const Q=()=>STUFEN[g.stufe];
 
 /* ---------- Tageszeiten ---------- */
 const V=(...a)=>new T.Vector3(...a);
 export const ZEIT=[
- {n:'Tag',zen:0x2f6fb5,hor:0xb9d2e2,s:V(-.5,.62,.5),sonne:0xfff0d8,si:5.2,glut:0xffe9c4,gl:.5,hem:0x9fc0e0,hg:0x5d6440,hi:.55,env:.62,fern:0xffffff,exp:.98,lamp:0,fenster:.04,nebel:0xb9cddb,nd:.0008,nh:.03,ph:.35,wolk:[1,.98,.95],wa:.5,
+ {n:'Tag',zen:0x2f6fb5,hor:0xb9d2e2,s:V(-.5,.62,.5),sonne:0xfff0d8,si:5.2,glut:0xffe9c4,gl:.5,hem:0xd2d4d2,hg:0x8f8468,hi:1.15,env:.36,fern:0xffffff,exp:.98,lamp:0,fenster:.04,nebel:0xb9cddb,nd:.0008,nh:.03,ph:.35,wolk:[1,.98,.95],wa:.5,
   lift:[.0,.003,.008],gam:[1,1,1],gain:[1.03,1,.96],sat:1.06,kon:1.07},
- {n:'Abend',zen:0x3b5e92,hor:0xe8c4a4,s:V(-.9,.2,.28),sonne:0xffb980,si:5.4,glut:0xff9a58,gl:1.0,hem:0x93a6cc,hg:0x5a5040,hi:.75,env:.62,fern:0xe0b396,exp:.85,lamp:.35,fenster:.3,nebel:0xbca596,nd:.0015,nh:.045,ph:.72,wolk:[1.05,.8,.68],wa:.62,
+ {n:'Abend',zen:0x3b5e92,hor:0xe8c4a4,s:V(-.9,.2,.28),sonne:0xffb980,si:5.4,glut:0xff9a58,gl:1.0,hem:0xb4b2c2,hg:0x6e5c46,hi:1.0,env:.45,fern:0xe0b396,exp:.85,lamp:.35,fenster:.3,nebel:0xbca596,nd:.0015,nh:.045,ph:.72,wolk:[1.05,.8,.68],wa:.62,
   lift:[.004,.002,.018],gam:[1.0,.985,.97],gain:[1.04,1,.95],sat:1.0,kon:1.1},
  {n:'Dämmerung',zen:0x1a2148,hor:0x6a5a86,s:V(-.93,.10,.2),sonne:0x8f86c8,si:.55,glut:0xff7a4a,gl:.55,hem:0x6f7ba6,hg:0x37352f,hi:.8,env:1.0,fern:0x4a4a72,exp:1.75,lamp:1,fenster:.5,nebel:0x4a4c66,nd:.0030,nh:.05,ph:.55,wolk:[.42,.36,.52],wa:.72,
   lift:[.003,.005,.012],gam:[1,.995,1.0],gain:[1.05,1.01,.94],sat:1.0,kon:1.12},
@@ -45,10 +45,10 @@ sun.castShadow=true;Object.assign(sun.shadow.camera,{left:-75,right:75,top:75,bo
 export const spots=[];                                   // echte Lichter für die nächsten Straßenlampen
 for(let i=0;i<8;i++){const l=new T.SpotLight(0xffd9a0,0,34,1.18,.9,1.7);scene.add(l,l.target);spots.push(l)}
 export const head=new T.SpotLight(0xffecc8,0,95,.5,.75,1.25);head.castShadow=!mobile;head.shadow.mapSize.setScalar(1024);head.shadow.camera.near=.6;head.shadow.bias=-.002;head.shadow.normalBias=.05;scene.add(head,head.target);
-export const innenL=new T.PointLight(0xffb08a,0,1.9,1.4);scene.add(innenL);
+export const innenL=new T.PointLight(0xffe6d0,0,2.6,1.2);scene.add(innenL);
 export const farM=new T.MeshBasicMaterial({vertexColors:true});
 export const zeitHoerer=[];
-export const U={nass:{value:0},zeit:{value:0},lamp:{value:0}};    // gemeinsame Shader-Werte
+export const U={nass:{value:0},zeit:{value:0},lamp:{value:0},innen:{value:0}};    // gemeinsame Shader-Werte
 export function setZeit(i,regen){z=ZEIT[i];g.zeit=i;g.regen=regen;g.nass=regen?1:0;U.nass.value=g.nass;U.lamp.value=z.lamp;
   const grau=new T.Color(i==3?0x0b1019:i==2?0x2c3050:0x8a949c),H=new T.Color(z.hor).lerp(grau,regen?(i==2?.3:.6):0),Z=new T.Color(z.zen).lerp(grau,regen?(i==2?.15:.6):0);
   skyU.a.value.copy(Z);skyU.b.value.copy(H);skyU.s.value.copy(z.s).normalize();skyU.gl.value.set(z.glut).multiplyScalar(z.gl*(regen?.45:1));skyU.w.value.setRGB(...z.wolk).multiplyScalar(regen&&i<2?.55:1);skyU.wa.value=regen?min(.95,z.wa+.25):z.wa;skyU.st.value=i==3&&!regen?1.2:0;skyU.sc.value=regen||i>1?0:1;
